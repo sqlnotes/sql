@@ -47,7 +47,7 @@ Grant EXECUTE on this scalar function to callers who need to read settings.
 
 ## z.usp_SetSetting
 
-Creates a setting or changes its value. Supply a name and a non-NULL text value; an optional description explains what the setting means. There is no returned result set.
+Creates, updates, or removes a named setting. Supply text to set its value or `NULL` to remove it. An optional description explains what the setting means. There is no returned result set.
 
 [Source](../../modules/1070%20Procedures/z.usp_SetSetting.sql)
 
@@ -60,12 +60,15 @@ create or alter procedure z.usp_SetSetting
 )
 ```
 
-Inserts or updates one setting. Rejects null, empty and spaces-only names, and
-null values. Names are stored as supplied, without trimming. A null description
-preserves the existing description on update; an empty string replaces it with
-an empty string. A new row may have a null description.
+Rejects null, empty and spaces-only names. Names are stored as supplied.
+For a non-null value, the procedure inserts a missing setting and updates an
+existing setting only when the stored text differs. Case and trailing spaces
+count when comparing values. An identical value skips the entire update,
+including any supplied description. On a value change, a null description
+preserves the existing text and an empty string clears it. A new row may have
+a null description. A null value deletes the named setting if it exists.
 
-Concurrent writes to the same setting are serialized by the update. Within a
+Concurrent writes to the same setting are serialized. Within a
 caller transaction, its locks remain until that transaction completes; normal
 blocking and deadlocks are still possible. Errors can affect the caller's
 transaction because the procedure uses `XACT_ABORT ON`. Grant EXECUTE to writers;
@@ -83,4 +86,9 @@ select z.fn_GetSetting(N'System.DefaultRetentionDays');
 exec z.usp_SetSetting
 	@Name = N'System.DefaultRetentionDays',
 	@Value = N'60';
+
+-- Remove the setting.
+exec z.usp_SetSetting
+	@Name = N'System.DefaultRetentionDays',
+	@Value = null;
 ```

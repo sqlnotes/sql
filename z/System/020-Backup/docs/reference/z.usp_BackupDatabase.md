@@ -83,13 +83,15 @@ exec z.usp_BackupDatabase @Databases = N'Sales', @BackupType = N'Diff',
 
 ## Additional backup options
 
-Top-level procedure-managed clauses (`COMPRESSION`, `NO_COMPRESSION`, `DIFFERENTIAL`
-and `COPY_ONLY`) are stripped from OtherBackupOptions so `BackupCompression`,
-`BackupType` and `CopyOnly` remain authoritative. Remaining top-level clauses
-(including other duplicates and unknown options) are appended verbatim after the
-generated options. NULL or whitespace (or stripping every supplied clause) omits extras.
-SQL Server decides option validity when BACKUP executes. Use `BackupCompression`
-and `CopyOnly` rather than specifying managed options in `OtherBackupOptions`.
+`z.fn_FilterBackupOptions` removes SQL comments and the top-level clauses managed by
+the procedure (`COMPRESSION`, `NO_COMPRESSION`, `DIFFERENTIAL`, and `COPY_ONLY`).
+It also removes any parenthesized arguments that belong to a `COMPRESSION` clause.
+Set `@BackupCompression`, `@BackupType`, and `@CopyOnly` to control those options.
+
+The filter preserves quoted values and appends the remaining clauses in input
+order, including duplicates. NULL, whitespace, comments alone, and managed
+options alone omit extras. SQL Server validates the resulting options when
+BACKUP executes.
 
 ## Filesystem destinations
 
