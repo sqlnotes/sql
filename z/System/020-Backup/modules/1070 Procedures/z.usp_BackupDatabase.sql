@@ -90,6 +90,7 @@ begin
 			inner join sys.master_files m on m.database_id = d.database_id
 		where d.state_desc not in ('RESTORING', 'RECOVERING', 'RECOVERY_PENDING', 'SUSPECT', 'EMERGENCY')
 			and d.name not in ('tempdb')
+			and d.source_database_id is null
 			and m.type_desc in ('ROWS')
 			and (
 				@Databases = N'AllDatabases'
