@@ -12,16 +12,17 @@ create or alter procedure z.usp_BackupDatabase
 	@Databases nvarchar(max) = 'AllDatabases', -- Group keyword, comma-separated names or JSON array.
 	@BackupType nvarchar(50) = 'Full', -- Full, Log, Diff
 	@BackupFolder nvarchar(4000) = null, -- Filesystem folder or Azure/S3 URL prefix.
-	@BackupCompression bit = 1,
-	@OtherBackupOptions nvarchar(max) = null, -- e.g. 'stats = 1'
-	@ServerName sysname = null, -- Backup path label; NULL uses @@servername.
-	@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
-	@FullBackupIfNeeded bit = 1,
-	@CopyOnly bit = 0,
 	@CreateServerInstanceFolder bit = 1,
 	@CreateBackupTypeFolder bit = 1,
+	@BackupCompression bit = 1,
+	@CopyOnly bit = 0,
+	@OtherBackupOptions nvarchar(max) = null, -- e.g. 'stats = 1'
+	@Threads int = 1,
+	@FullBackupIfNeeded bit = 1,
+	@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 	@RetentionHours int = null,
-	@Threads int = 1
+	@KeepLatestChain bit = 1,
+	@UseBackupHeader bit = 0
 )
 as
 begin
@@ -35,7 +36,8 @@ begin
 			@EffectiveBackupType nvarchar(50), @NeedsFull bit, @Proc nvarchar(276),
 			@DifferentialBaseLSN numeric(25,0), @DifferentialBaseGUID uniqueidentifier, @PreviousBaseGUID uniqueidentifier,
 			@LastLogBackupLSN numeric(25,0), @EffectiveOptions nvarchar(max), @OptionSeparator nvarchar(4) = nchar(13) + nchar(10) + N', ',
-			@ServerLabel nvarchar(128), @InstanceLabel nvarchar(128), @InstanceSeparator int, @Stamp nvarchar(27), @FormattedName nvarchar(max),
+			@LocalServerName sysname = trim(@@servername), @ServerLabel nvarchar(128), @InstanceLabel nvarchar(128), @InstanceSeparator int,
+			@Stamp nvarchar(27), @FormattedName nvarchar(max),
 			@RunBatchID uniqueidentifier = isnull(try_convert(uniqueidentifier, session_context(N'z.BackupDatabase.BatchID')), newid()),
 			@FailedCount int = 0, @FirstErrorMessage nvarchar(512), @DatabaseCount int = 0,
 			@StepStartTime datetime2(3), @StepEndTime datetime2(3), @StepIsCopyOnly bit, @ErrorNumber int, @ErrorMessage nvarchar(512);
@@ -45,7 +47,6 @@ begin
 			@ReadBaseParameters nvarchar(100) = N'@BaseLSN numeric(25,0) output, @BaseGUID uniqueidentifier output';
 
 	select	@BackupType = upper(trim(@BackupType)),
-			@ServerName = nullif(trim(isnull(nullif(trim(@ServerName), N''), @@servername)), N''),
 			@CreateServerInstanceFolder = isnull(@CreateServerInstanceFolder, 1),
 			@CreateBackupTypeFolder = isnull(@CreateBackupTypeFolder, 1),
 			@Threads = isnull(@Threads, 1);
@@ -59,17 +60,14 @@ begin
 	if @Threads <= 0
 		throw 50000, '@Threads must be positive.', 1;
 
-	if @ServerName is null
-		throw 50000, 'ServerName must identify a server and an optional nonempty instance name.', 1;
-
 	if nullif(trim(@BackupFileNameFormat), N'') is null
 		select	@BackupFileNameFormat = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
 
-	select	@InstanceSeparator = charindex(N'\', @ServerName);
-	select	@ServerLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, @ServerName, left(@ServerName, iif(@InstanceSeparator > 0, @InstanceSeparator - 1, 0)))), N'')),
-			@InstanceLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, N'MSSQLSERVER', substring(@ServerName, @InstanceSeparator + 1, 128))), N''));
+	select	@InstanceSeparator = charindex(N'\', @LocalServerName);
+	select	@ServerLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, @LocalServerName, left(@LocalServerName, iif(@InstanceSeparator > 0, @InstanceSeparator - 1, 0)))), N'')),
+			@InstanceLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, N'MSSQLSERVER', substring(@LocalServerName, @InstanceSeparator + 1, 128))), N''));
 	if @ServerLabel is null or @InstanceLabel is null
-		throw 50000, 'ServerName must identify a server and an optional nonempty instance name.', 1;
+		throw 50000, '@@servername must identify a server and an optional nonempty instance name.', 1;
 
 	select	@OtherBackupOptions = z.fn_FilterBackupOptions(@OtherBackupOptions);
 
@@ -278,8 +276,8 @@ begin
 							@BackupFolder = @DatabaseBackupFolder,
 							@RetentionHours = @RetentionHours,
 							@BackupType = @BackupType,
-							@KeepLatestChain = 1,
-							@UseBackupHeader = 0;
+							@KeepLatestChain = @KeepLatestChain,
+							@UseBackupHeader = @UseBackupHeader;
 					end try
 					begin catch
 					end catch;
@@ -342,13 +340,14 @@ begin
 				+ N', @BackupFolder = N''' + replace(convert(nvarchar(max), @BackupFolder), N'''', N'''''') + N''''
 				+ N', @BackupCompression = ' + convert(nvarchar(4), @BackupCompression)
 				+ N', @OtherBackupOptions = ' + isnull(N'N''' + replace(@OtherBackupOptions, N'''', N'''''') + N'''', N'null')
-				+ N', @ServerName = N''' + replace(@ServerName, N'''', N'''''') + N''''
 				+ N', @BackupFileNameFormat = N''' + replace(convert(nvarchar(max), @BackupFileNameFormat), N'''', N'''''') + N''''
 				+ N', @FullBackupIfNeeded = ' + isnull(convert(nvarchar(4), @FullBackupIfNeeded), N'null')
 				+ N', @CopyOnly = ' + isnull(convert(nvarchar(4), @CopyOnly), N'null')
 				+ N', @CreateServerInstanceFolder = ' + convert(nvarchar(4), @CreateServerInstanceFolder)
 				+ N', @CreateBackupTypeFolder = ' + convert(nvarchar(4), @CreateBackupTypeFolder)
 				+ N', @RetentionHours = ' + isnull(convert(nvarchar(11), @RetentionHours), N'null')
+				+ N', @KeepLatestChain = ' + isnull(convert(nvarchar(4), @KeepLatestChain), N'null')
+				+ N', @UseBackupHeader = ' + isnull(convert(nvarchar(4), @UseBackupHeader), N'null')
 				+ N', @Threads = 1;';
 
 		select	@OriginalContextInfo = isnull(context_info(), 0x);

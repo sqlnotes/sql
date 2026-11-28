@@ -8,14 +8,13 @@ Run these calls from the database containing Schema Z. Start with a sequential b
 exec z.usp_BackupDatabase
 	@Databases = N'Application,Reporting',
 	@BackupFolder = N'D:/Backup',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupType = N'FULL';
 ```
 
 To back up a database named `Region,West`, pass `@Databases = N'["Region,West"]'`.
 For a copy-only full or log backup, set `@CopyOnly = 1`. To write directly to `<BackupFolder>\<Database>\` without `<Server>\<Instance>` or `FULL`/`DIFF`/`LOG` subfolders (for example, log shipping), pass `@CreateServerInstanceFolder = 0, @CreateBackupTypeFolder = 0`.
 
-ServerName controls the destination prefix only. Omit it or pass NULL to use @@servername. It does not connect to another server. Windows accepts slash-separated inputs through normalization; use a mounted filesystem path such as `/mnt/backup` on Linux.
+The default backup path uses the local server and instance names from `@@servername`. Windows accepts slash-separated paths. Use a mounted filesystem path such as `/mnt/backup` on Linux.
 
 With credentials already configured, use a storage URL base:
 
@@ -27,9 +26,8 @@ exec z.usp_BackupDatabase
 
 exec z.usp_BackupDatabase
 	@Databases = N'Application',
-	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups/Production',
+	@BackupType = N'FULL';
 ```
 
 The procedure appends server/instance/database/type/timestamped-filename prefixes to these bases (controlled by `@CreateServerInstanceFolder` and `@CreateBackupTypeFolder`). S3 requires SQL Server 2022 or later. URLs use `/` on both operating systems and never create directories or delete old objects. See [destination requirements](reference/z.usp_BackupDatabase.md).
@@ -43,7 +41,7 @@ exec z.usp_BackupDatabase @Databases = N'Application',
     @BackupFileNameFormat = N'{ServerName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
 ```
 
-Pass `@RetentionHours` on `z.usp_BackupDatabase` to remove expired filesystem backups of that `@BackupType` automatically while keeping the latest recovery chain, or run [z.usp_CleanupDatabaseBackups](reference/z.usp_CleanupDatabaseBackups.md) directly:
+Pass `@RetentionHours` on `z.usp_BackupDatabase` to remove expired filesystem backups of that `@BackupType` automatically. By default, cleanup protects the latest recovery chain. You can also run [z.usp_CleanupDatabaseBackups](reference/z.usp_CleanupDatabaseBackups.md) directly.
 
 ```sql
 -- Automatic per-type retention during backup (keeps latest full/diff/log chain even if older than 48 hours):
@@ -61,7 +59,7 @@ exec z.usp_CleanupDatabaseBackups
 	@KeepLatestChain = 1;
 ```
 
-Use `@UseBackupHeader = 1` on standalone cleanup calls when backup filenames do not follow the standard convention. URL retention belongs to storage lifecycle policies or separate provider tooling. Inspect [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) for `@KeepLatestChain` and `@BackupType` behavior. Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions (including automatic `COPY_ONLY` for read-only databases); SQL Server ignores `COPY_ONLY` for `DIFF` backups.
+On either procedure, use `@UseBackupHeader = 1` when backup filenames do not follow the standard convention, or set `@KeepLatestChain = 0` for age-based deletion without chain protection. URL retention belongs to storage lifecycle policies or separate provider tooling. See the [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) for file and chain selection. Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions, including automatic `COPY_ONLY` for read-only databases. SQL Server ignores `COPY_ONLY` for `DIFF` backups.
 
 ## Restore a full backup, differential and logs
 
@@ -70,7 +68,7 @@ endpoint, preferring logs when they are sufficient:
 
 ```sql
 exec z.usp_RestoreDatabase
-	@BackupPath = N'D:\Backups\ProductionLabel\MSSQLSERVER\Application',
+	@BackupPath = N'D:\Backup\SQL1\MSSQLSERVER\Application',
 	@TargetDatabaseName = N'Application_Test',
 	@DataFolder = N'E:\Data',
 	@LogFolder = N'F:\Log',

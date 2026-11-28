@@ -14,16 +14,17 @@ The main choices are `@Databases` for what to back up, `@BackupType` for the kin
 @Databases nvarchar(max) = 'AllDatabases',
 @BackupType nvarchar(50) = 'Full',
 @BackupFolder nvarchar(4000) = null,
+@CreateServerInstanceFolder bit = 1,
+@CreateBackupTypeFolder bit = 1,
 @BackupCompression bit = 1,
 @OtherBackupOptions nvarchar(max) = null,
-@ServerName sysname = null,
+@Threads int = 1,
 @BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 @FullBackupIfNeeded bit = 1,
 @CopyOnly bit = 0,
-@CreateServerInstanceFolder bit = 1,
-@CreateBackupTypeFolder bit = 1,
 @RetentionHours int = null,
-@Threads int = 1
+@KeepLatestChain bit = 1,
+@UseBackupHeader bit = 0
 ```
 
 `@Databases` accepts the group keywords `AllDatabases`, `UserDatabases` and
@@ -35,7 +36,8 @@ error/recovery states and skips SIMPLE recovery for LOG.
 
 When upgrading a call that used the former exact-name argument, pass the name
 as a one-element JSON array in `@Databases` and remove the old argument.
-Review positional calls too and prefer named parameters, because `@CopyOnly`, `@CreateServerInstanceFolder`, `@CreateBackupTypeFolder`, `@RetentionHours` and `@Threads` occupy positions 9 through 13.
+Remove the former `@ServerName` argument from existing calls. Use named arguments
+when updating calls that passed parameters positionally.
 
 Set `@CopyOnly = 1` to include `COPY_ONLY` for disk and URL backups. SQL Server
 applies it to FULL and LOG and ignores it for DIFFERENTIAL. Read-only databases
@@ -43,7 +45,7 @@ include `COPY_ONLY` automatically. Compression NULL uses the server default.
 OtherBackupOptions supplies trusted SQL options, including an existing credential
 option where appropriate.
 
-ServerName is a destination naming label, not a remote SQL connection. NULL uses @@servername; otherwise the supplied name replaces it in the server/instance prefix. A name without an instance uses MSSQLSERVER; a backslash separates a named instance. The procedure always backs up databases on the instance where it executes.
+The server and instance folder names and the `{ServerName}` and `{InstanceName}` filename tokens come from `@@servername`. A backslash separates a named instance. The default instance uses `MSSQLSERVER`.
 
 ## Full backup when needed
 
@@ -177,4 +179,11 @@ When `@Threads > 1` with multiple target databases:
 
 ## Retention
 
-Retention defaults to disabled (`@RetentionHours = null`). When `@RetentionHours` is set to a positive integer on a filesystem destination (`@IsUrl = 0`), the procedure calls [z.usp_CleanupDatabaseBackups](z.usp_CleanupDatabaseBackups.md) on that database's backup folder after its backup finishes, passing `@BackupType = @BackupType`, `@KeepLatestChain = 1` and `@UseBackupHeader = 0` so expired files of that backup type are removed best-effort while preserving the latest recovery chain: if an active `DIFF` exists for the latest regular `.bak` full, it retains that `.bak`, the latest `DIFF`, 1 predecessor log immediately before that `DIFF`, and subsequent logs (letting expired `.copyonly.bak` files age out); otherwise it retains the newest full (`.bak` or `.copyonly.bak`), 1 predecessor log immediately before that full, and subsequent logs. Zero or negative `@RetentionHours` values are rejected. Although cleanup issues never abort `z.usp_BackupDatabase` or mark `z.BackupRestoreHistory` failed, a locked expired file causes `master.sys.xp_delete_files` to emit error `22049` on the client stream; schedule standalone cleanup separately if concurrent readers lock expired files and a client-side `22049` message would fail the backup job step. For URL destinations, `@RetentionHours` is ignored—use storage lifecycle rules or provider tooling for cloud retention. You can also run `z.usp_CleanupDatabaseBackups` independently against any single-database or multi-database backup folder for custom retention schedules or `@KeepLatestChain = 0` / `@UseBackupHeader = 1` policies.
+Set `@RetentionHours` to a positive integer to remove expired filesystem backups of the requested `@BackupType` after each database's backup finishes. `NULL` (the default) disables cleanup, and zero or negative values are rejected. Use storage lifecycle rules or provider tooling for URL destinations.
+
+- `@KeepLatestChain = 1` protects the latest recovery chain even when its files are older than the cutoff. Set it to `0` for age-based deletion without chain protection.
+- `@UseBackupHeader = 0` uses standard backup filenames to identify files and their timestamps. Set it to `1` to use backup headers, for example when the folder contains backups with custom filenames.
+
+Both inline backups and Agent workers pass these options to [z.usp_CleanupDatabaseBackups](z.usp_CleanupDatabaseBackups.md), where `NULL` uses the documented default for each option. You can also run cleanup independently against a single-database or multi-database backup folder.
+
+Cleanup runs on a best-effort basis after the successful backup is recorded in `z.BackupRestoreHistory`. A locked expired file can cause `master.sys.xp_delete_files` to emit error `22049` on the client stream. Schedule standalone cleanup if concurrent readers lock expired files and that client-side error would fail the backup job step.
