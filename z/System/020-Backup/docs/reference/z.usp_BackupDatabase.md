@@ -17,11 +17,11 @@ The main choices are `@Databases` for what to back up, `@BackupType` for the kin
 @CreateServerInstanceFolder bit = 1,
 @CreateBackupTypeFolder bit = 1,
 @BackupCompression bit = 1,
+@CopyOnly bit = 0,
 @OtherBackupOptions nvarchar(max) = null,
 @Threads int = 1,
-@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 @FullBackupIfNeeded bit = 1,
-@CopyOnly bit = 0,
+@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 @RetentionHours int = null,
 @KeepLatestChain bit = 1,
 @UseBackupHeader bit = 0
