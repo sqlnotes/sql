@@ -47,7 +47,7 @@ Grant EXECUTE on this scalar function to callers who need to read settings.
 
 ## z.usp_SetSetting
 
-Creates, updates, or removes a named setting. Supply text to set its value or `NULL` to remove it. An optional description explains what the setting means. There is no returned result set.
+Creates, updates, or removes a named setting. Supply text to set its value or `NULL` to remove an existing setting. An optional description explains what the setting means. There is no returned result set.
 
 [Source](../../modules/1070%20Procedures/z.usp_SetSetting.sql)
 
@@ -60,13 +60,13 @@ create or alter procedure z.usp_SetSetting
 )
 ```
 
-Rejects null, empty and spaces-only names. Names are stored as supplied.
-For a non-null value, the procedure inserts a missing setting and updates an
-existing setting only when the stored text differs. Case and trailing spaces
-count when comparing values. An identical value skips the entire update,
+The procedure trims trailing spaces from names and skips null and blank names.
+An insert requires a non-null value. For an existing setting, a null value
+deletes the row. Otherwise, the procedure compares the values using the
+database's normal string comparison rules. Equal values skip the entire update,
 including any supplied description. On a value change, a null description
 preserves the existing text and an empty string clears it. A new row may have
-a null description. A null value deletes the named setting if it exists.
+a null description.
 
 Concurrent writes to the same setting are serialized. Within a
 caller transaction, its locks remain until that transaction completes; normal

@@ -19,14 +19,15 @@ begin
 	select @Name = nullif(rtrim(@Name), '')
 	if @Name is null
 		return;
-	
+
 	merge z.Settings with (holdlock) as t
 	using (values (@Name, @Value, @Description)) as s (Name, Value, Description) on t.Name = s.Name
 	when not matched then
 		insert (Name, Value, Description) values (s.Name, s.Value, s.Description)
-	when matched and (t.Value is null and s.Value is not null or t.Value is not null and s.Value is null or t.Value <> s.Value) then
-		update set Value = s.Value, Description = isnull(s.Description, t.Description)
 	when matched and s.Value is null then
 		delete
+	when matched and isnull(t.Value, '') <> isnull(s.Value, '') then
+		update set Value = s.Value, Description = isnull(s.Description, t.Description)
+
 	;
 end

@@ -354,4 +354,4 @@ See Microsoft's [trace flag documentation](https://learn.microsoft.com/en-us/sql
 
 ## z.usp_SetSetting
 
-Sets a named text value in the current database, skips identical values, and removes the setting when the supplied value is `NULL`. See [settings](settings.md#zusp_setsetting) for examples, parameter meanings and transaction behavior.
+Sets a named text value in the current database, skips equal values, and removes an existing setting when the supplied value is `NULL`. See [settings](settings.md#zusp_setsetting) for examples, parameter meanings and transaction behavior.
