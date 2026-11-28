@@ -4,22 +4,27 @@
 
 ## Behavior and parameters
 
-Backs up the selected databases on the current SQL Server instance, one at a time, from smallest to largest data-file size. Choose a full, differential or log backup and a local folder, network share or supported storage URL. Each call takes a new set of backups; it does not delete older files.
+Backs up the selected databases on the current SQL Server instance sequentially (`@Threads = 1`, from smallest to largest data-file size) or concurrently (`@Threads > 1`, from largest to smallest data-file size via temporary SQL Server Agent workers). Choose a full, differential or log backup and a local folder, network share or supported storage URL. By default (`@RetentionHours = null`), it does not delete older files; specify `@RetentionHours` to clean up expired filesystem backups of the requested `@BackupType` after each database's backup completes.
 
-Use [parallel backup](z.usp_BackupDatabasesParallel.md) when several databases should back up concurrently. Independent calls to this procedure do not share work. If a backup fails, the call stops and earlier successful backups remain.
+Independent calls to this procedure do not share work. Each database attempt is logged in [z.BackupRestoreHistory](backup-restore-history.md#zbackuprestorehistory); if a database fails, the procedure records the failure, continues processing the remaining databases, and raises a summary error at the end of the call.
 
-The main choices are `@Databases` for what to back up, `@BackupType` for the kind of backup, and `@BackupFolder` for the destination. Compression is enabled by default. The complete declaration below includes naming and native-option overrides.
+The main choices are `@Databases` for what to back up, `@BackupType` for the kind of backup, `@BackupFolder` for the destination, and `@Threads` for worker concurrency. Compression is enabled by default. The complete declaration below includes naming, retention, and native-option overrides.
 
 ```text
 @Databases nvarchar(max) = 'AllDatabases',
 @BackupType nvarchar(50) = 'Full',
 @BackupFolder nvarchar(4000) = null,
+@CreateServerInstanceFolder bit = 1,
+@CreateBackupTypeFolder bit = 1,
 @BackupCompression bit = 1,
 @OtherBackupOptions nvarchar(max) = null,
-@ServerName sysname = null,
+@Threads int = 1,
 @BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 @FullBackupIfNeeded bit = 1,
-@CopyOnly bit = 0
+@CopyOnly bit = 0,
+@RetentionHours int = null,
+@KeepLatestChain bit = 1,
+@UseBackupHeader bit = 0
 ```
 
 `@Databases` accepts the group keywords `AllDatabases`, `UserDatabases` and
@@ -31,7 +36,8 @@ error/recovery states and skips SIMPLE recovery for LOG.
 
 When upgrading a call that used the former exact-name argument, pass the name
 as a one-element JSON array in `@Databases` and remove the old argument.
-Review positional calls too because `@CopyOnly` now occupies the ninth slot.
+Remove the former `@ServerName` argument from existing calls. Use named arguments
+when updating calls that passed parameters positionally.
 
 Set `@CopyOnly = 1` to include `COPY_ONLY` for disk and URL backups. SQL Server
 applies it to FULL and LOG and ignores it for DIFFERENTIAL. Read-only databases
@@ -39,7 +45,7 @@ include `COPY_ONLY` automatically. Compression NULL uses the server default.
 OtherBackupOptions supplies trusted SQL options, including an existing credential
 option where appropriate.
 
-ServerName is a destination naming label, not a remote SQL connection. NULL uses @@servername; otherwise the supplied name replaces it in the server/instance prefix. A name without an instance uses MSSQLSERVER; a backslash separates a named instance. The procedure always backs up databases on the instance where it executes.
+The server and instance folder names and the `{ServerName}` and `{InstanceName}` filename tokens come from `@@servername`. A backslash separates a named instance. The default instance uses `MSSQLSERVER`.
 
 ## Full backup when needed
 
@@ -60,13 +66,12 @@ current engine state, not backup history or the existence or usability of media.
 
 Each backup uses its actual type for its folder, extension and BackupType filename
 token. A prerequisite full uses the same destination, compression and additional
-options. Errors stop the call; LOG is attempted only after a successful full and
+options. Errors record a failed row in `z.BackupRestoreHistory`, skip any follow-up step for that database, continue to remaining selected databases, and raise a summary error at the end; LOG is attempted only after a successful full and
 a confirmed initialized log chain.
 
 A prerequisite full must establish a new differential base. If fallback is needed,
 a read-only database or `@CopyOnly = 1` causes an error before the backup runs.
-A `COPY_ONLY` supplied through OtherBackupOptions can produce a copy-only file
-before the base check fails. A regular full changes the differential base used
+A regular full changes the differential base used
 by subsequent differential backups.
 
 ```sql
@@ -80,21 +85,40 @@ exec z.usp_BackupDatabase @Databases = N'Sales', @BackupType = N'Diff',
 
 ## Additional backup options
 
-OtherBackupOptions is appended unchanged after generated compression,
-DIFFERENTIAL and COPY_ONLY options. NULL or whitespace omits extras.
-The procedure does not parse, validate or deduplicate supplied options. SQL
-Server decides option validity when BACKUP executes; duplicate options may be
-accepted by the engine and are not normalized by this procedure. Use
-BackupCompression to choose compression rather than repeating it in the options.
+`z.fn_FilterBackupOptions` removes SQL comments and the top-level clauses managed by
+the procedure (`COMPRESSION`, `NO_COMPRESSION`, `DIFFERENTIAL`, and `COPY_ONLY`).
+It also removes any parenthesized arguments that belong to a `COMPRESSION` clause.
+Set `@BackupCompression`, `@BackupType`, and `@CopyOnly` to control those options.
+
+The filter preserves quoted values and appends the remaining clauses in input
+order, including duplicates. NULL, whitespace, comments alone, and managed
+options alone omit extras. SQL Server validates the resulting options when
+BACKUP executes.
 
 ## Filesystem destinations
 
 A NULL BackupFolder uses InstanceDefaultBackupPath. The folder is trimmed; Windows non-URL paths normalize `/` to `\`, including `//server/share` UNC paths. Linux keeps `/`. Paths are not prevalidated; native directory creation and BACKUP determine usability. Missing directories are created before `BACKUP TO DISK`. Directory creation
-allows up to three attempts, separated by 100 milliseconds, when concurrent
+allows up to three attempts, separated by 1 second, when concurrent
 backups race on shared parent folders. Existing directories are accepted; a
 persistent creation failure still stops that backup.
 
-Folders remain `<root>/<server>/<instance>/<database>/<type>/`. Default filenames are:
+By default (`@CreateServerInstanceFolder = 1` and `@CreateBackupTypeFolder = 1`), folders use `<root>/<server>/<instance>/<database>/<type>/`. Each database always keeps its own `<database>` folder:
+
+- Set `@CreateServerInstanceFolder = 0` to omit `<server>/<instance>/` and write under `<root>/<database>/...`.
+- Set `@CreateBackupTypeFolder = 0` to omit the `FULL`, `DIFF` and `LOG` subfolders and place all backup types directly inside `<database>/`.
+- Passing `NULL` for either folder flag uses the default `1`.
+
+```sql
+-- Flat per-database folder for log shipping: <BackupFolder>\<Database>\*.bak, *.diff, *.trn
+exec z.usp_BackupDatabase
+	@Databases = N'UserDatabases',
+	@BackupType = N'Log',
+	@BackupFolder = N'\\Share\LogShipping',
+	@CreateServerInstanceFolder = 0,
+	@CreateBackupTypeFolder = 0;
+```
+
+Default filenames are:
 
 ```text
 Server$MSSQLSERVER$Database_yyyyMMdd_HHmmssfffffff.bak
@@ -102,8 +126,9 @@ Server$NamedInstance$Database_yyyyMMdd_HHmmssfffffff.trn
 ```
 
 Server, instance and database components use `$` separators. The default instance
-is included as MSSQLSERVER. The extension is appended automatically: `.bak`,
-`.diff` or `.trn`. Timestamp tokens use one UTC datetime2(7) value;
+is included as MSSQLSERVER. The extension is appended automatically: `.bak`
+(`.copyonly.bak` for copy-only `FULL`), `.diff`, or `.trn` (`.copyonly.trn` for
+copy-only `LOG`). Timestamp tokens use one UTC datetime2(7) value;
 `fffffff` writes seven fractional-second digits. Clock accuracy and uniqueness
 are not implied by the number of digits. See [date/time formatting](https://learn.microsoft.com/en-us/dotnet/standard/base-types/custom-date-and-time-format-strings).
 
@@ -134,15 +159,31 @@ use broader restore header discovery and require header-based cleanup.
 
 ## Azure and S3 destinations
 
-Supply a container/bucket URL with an optional object prefix as BackupFolder, not a complete backup filename. `https://` selects Azure Blob URL handling; `s3://` selects S3-compatible storage. The procedure appends the same server/instance/database/type/file naming layout using `/`, preserving the URL and object-prefix case. These prefixes do not require directory creation. URL destinations never call filesystem enumeration, directory creation or cleanup.
+Supply a container/bucket URL with an optional object prefix as BackupFolder, not a complete backup filename. `https://` selects Azure Blob URL handling; `s3://` selects S3-compatible storage. The procedure appends the same `<server>/<instance>/<database>/<type>/<file>` prefix layout (controlled by `@CreateServerInstanceFolder` and `@CreateBackupTypeFolder`) using `/`, preserving the URL and object-prefix case. These prefixes do not require directory creation. URL destinations never call filesystem enumeration, directory creation or cleanup.
 
 Use preconfigured SQL Server credentials and storage permissions. Azure block-blob backups on Linux require SAS credentials. S3-compatible backup requires SQL Server 2022 or later; its `s3://` scheme uses HTTPS underneath. The procedure does not create storage accounts, containers, buckets or credentials. See [Azure requirements](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/sql-server-backup-to-url) and [S3 requirements](https://learn.microsoft.com/en-us/sql/relational-databases/backup-restore/sql-server-backup-to-url-s3-compatible-object-storage).
 
-## Execution and retention
+## Execution and concurrency
 
-Call with `IMPLICIT_TRANSACTIONS OFF` and no active transaction. Transaction
-validation runs with `XACT_ABORT ON`. For a bounded pool across selected databases, use
-[z.usp_BackupDatabasesParallel](z.usp_BackupDatabasesParallel.md). Independent
-sequential calls do not share assignments. Filesystem backups need SQL Server service-account destination access. The main procedure requires no application-lock or extended-property write permissions.
+Call with `IMPLICIT_TRANSACTIONS OFF` and no active transaction. Transaction validation runs with `XACT_ABORT ON`. Independent calls do not share assignments. Filesystem backups need SQL Server service-account destination access. Sequential calls require no application-lock or extended-property write permissions.
 
-Retention is separate. The removed RetentionHours and UseBackupHeaderToDetermineBackupDate parameters are no longer accepted. The sixth positional argument is now ServerName, so update positional callers as well as named retention arguments. Schedule [filesystem cleanup](z.usp_CleanupDatabaseBackups.md) separately from active backups; use storage lifecycle rules or separate provider tooling for URL retention. The backup procedure never deletes old backups.
+When `@Threads` is `1` (or `NULL`), or when zero or one database matches `@Databases`, `z.usp_BackupDatabase` executes inline in the caller session (ordered from smallest to largest data-file size) without touching `CONTEXT_INFO` or SQL Server Agent. `@Threads <= 0` throws error `50000`.
+
+When `@Threads > 1` with multiple target databases:
+
+- **Prerequisites and permissions**: SQL Server Agent must be running and visible to the caller (`z.fn_IsSQLAgentRunning`), the caller needs permission to create/drop procedures in schema `z` and manage temporary Agent jobs via `010-Jobs`, the current database name must leave room for 128-character temporary job names (`z_(<db>)_BackupDatabase_<RunID>_<Thread>`), and worker job sessions need visibility into the parent request's `CONTEXT_INFO` in `sys.dm_exec_requests` (`VIEW SERVER STATE` on SQL Server 2019 or `VIEW SERVER PERFORMANCE STATE` on SQL Server 2022+; satisfied automatically when a `sysadmin` caller creates `sa`-owned jobs via default `@SetJobOwnerToSA = 1` in `z.usp_CreateServiceJob`).
+- **Worker orchestration**: The procedure sets a run-specific `CONTEXT_INFO` token (`z.BackupDatabase:<RunID>`) on the parent request (restoring the caller's original `CONTEXT_INFO` before returning), creates one temporary executor procedure (`z.usp_BackupDatabaseExecutor_<RunID>`) and one self-dropping per-database procedure (`z.usp_BackupDatabaseWorker_<RunID>_<NNNNN>`, ordered from largest to smallest data-file size) in schema `z`, and starts `min(@Threads, database count)` temporary self-deleting Agent jobs calling the executor procedure. The executor uses [z.usp_ExecuteProcedures](../../../docs/reference/procedures.md#zusp_executeprocedures) to claim and execute remaining per-database procedures one by one without duplicate execution. Each per-database procedure verifies the target database's `database_id`, `name`, `create_date`, and `ONLINE` state, shares the parent run `BatchID` via `SESSION_CONTEXT` when invoking `z.usp_BackupDatabase @Threads = 1` for that single database, swallows errors (recording a fallback `Failed` row in `z.BackupRestoreHistory` if the inner call failed before logging), and drops itself unconditionally.
+- **Job startup retries**: The parent polls tracked jobs every second and allows up to three start attempts per job, at least 10 seconds apart. A job that never starts is removed while remaining started workers continue draining the queue; if zero worker jobs start, temporary jobs and procedures are cleaned up and error `50000` is raised.
+- **Parent cancellation and stopped/undeleted worker jobs**: If the parent request is cancelled or its job is stopped, its `CONTEXT_INFO` marker disappears from `sys.dm_exec_requests`, causing queued per-database procedures to skip their backups and drop themselves while in-flight backups finish and self-delete their jobs. If all remaining tracked worker jobs have started and none are running (`z.fn_IsSQLJobRunning(JobID) = 1` is false for every remaining tracked job) across 5 consecutive 1-second checks (for example, if a worker job was stopped manually and not auto-deleted by Agent), the parent deletes those leftover jobs, drops remaining executor and worker procedures, and raises error `50000`.
+- **Completion and leftover cleanup**: On normal completion, the parent drops the executor procedure (and any unexecuted worker procedures), inspects `z.BackupRestoreHistory` under the shared `BatchID`, and throws summary error `50000` if any database failed or any worker procedure did not complete. If the parent connection is terminated unexpectedly before cleanup runs, run [z.usp_CleanupBackupRestoreObjects](z.usp_CleanupBackupRestoreObjects.md).
+
+## Retention
+
+Set `@RetentionHours` to a positive integer to remove expired filesystem backups of the requested `@BackupType` after each database's backup finishes. `NULL` (the default) disables cleanup, and zero or negative values are rejected. Use storage lifecycle rules or provider tooling for URL destinations.
+
+- `@KeepLatestChain = 1` protects the latest recovery chain even when its files are older than the cutoff. Set it to `0` for age-based deletion without chain protection.
+- `@UseBackupHeader = 0` uses standard backup filenames to identify files and their timestamps. Set it to `1` to use backup headers, for example when the folder contains backups with custom filenames.
+
+Both inline backups and Agent workers pass these options to [z.usp_CleanupDatabaseBackups](z.usp_CleanupDatabaseBackups.md), where `NULL` uses the documented default for each option. You can also run cleanup independently against a single-database or multi-database backup folder.
+
+Cleanup runs on a best-effort basis after the successful backup is recorded in `z.BackupRestoreHistory`. A locked expired file can cause `master.sys.xp_delete_files` to emit error `22049` on the client stream. Schedule standalone cleanup if concurrent readers lock expired files and that client-side error would fail the backup job step.

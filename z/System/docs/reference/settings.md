@@ -47,7 +47,7 @@ Grant EXECUTE on this scalar function to callers who need to read settings.
 
 ## z.usp_SetSetting
 
-Creates a setting or changes its value. Supply a name and a non-NULL text value; an optional description explains what the setting means. There is no returned result set.
+Creates, updates, or removes a named setting. Supply text to set its value or `NULL` to remove an existing setting. An optional description explains what the setting means. There is no returned result set.
 
 [Source](../../modules/1070%20Procedures/z.usp_SetSetting.sql)
 
@@ -60,12 +60,15 @@ create or alter procedure z.usp_SetSetting
 )
 ```
 
-Inserts or updates one setting. Rejects null, empty and spaces-only names, and
-null values. Names are stored as supplied, without trimming. A null description
-preserves the existing description on update; an empty string replaces it with
-an empty string. A new row may have a null description.
+The procedure trims trailing spaces from names and skips null and blank names.
+An insert requires a non-null value. For an existing setting, a null value
+deletes the row. Otherwise, the procedure compares the values using the
+database's normal string comparison rules. Equal values skip the entire update,
+including any supplied description. On a value change, a null description
+preserves the existing text and an empty string clears it. A new row may have
+a null description.
 
-Concurrent writes to the same setting are serialized by the update. Within a
+Concurrent writes to the same setting are serialized. Within a
 caller transaction, its locks remain until that transaction completes; normal
 blocking and deadlocks are still possible. Errors can affect the caller's
 transaction because the procedure uses `XACT_ABORT ON`. Grant EXECUTE to writers;
@@ -83,4 +86,9 @@ select z.fn_GetSetting(N'System.DefaultRetentionDays');
 exec z.usp_SetSetting
 	@Name = N'System.DefaultRetentionDays',
 	@Value = N'60';
+
+-- Remove the setting.
+exec z.usp_SetSetting
+	@Name = N'System.DefaultRetentionDays',
+	@Value = null;
 ```

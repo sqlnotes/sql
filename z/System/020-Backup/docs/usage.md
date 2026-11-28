@@ -8,14 +8,13 @@ Run these calls from the database containing Schema Z. Start with a sequential b
 exec z.usp_BackupDatabase
 	@Databases = N'Application,Reporting',
 	@BackupFolder = N'D:/Backup',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupType = N'FULL';
 ```
 
 To back up a database named `Region,West`, pass `@Databases = N'["Region,West"]'`.
-For a copy-only full or log backup, set `@CopyOnly = 1`.
+For a copy-only full or log backup, set `@CopyOnly = 1`. To write directly to `<BackupFolder>\<Database>\` without `<Server>\<Instance>` or `FULL`/`DIFF`/`LOG` subfolders (for example, log shipping), pass `@CreateServerInstanceFolder = 0, @CreateBackupTypeFolder = 0`.
 
-ServerName controls the destination prefix only. Omit it or pass NULL to use @@servername. It does not connect to another server. Windows accepts slash-separated inputs through normalization; use a mounted filesystem path such as `/mnt/backup` on Linux.
+The default backup path uses the local server and instance names from `@@servername`. Windows accepts slash-separated paths. Use a mounted filesystem path such as `/mnt/backup` on Linux.
 
 With credentials already configured, use a storage URL base:
 
@@ -27,12 +26,11 @@ exec z.usp_BackupDatabase
 
 exec z.usp_BackupDatabase
 	@Databases = N'Application',
-	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups/Production',
+	@BackupType = N'FULL';
 ```
 
-The procedure appends server/instance/database/type/timestamped-filename prefixes to these bases. S3 requires SQL Server 2022 or later. URLs use `/` on both operating systems and never create directories or delete old objects. See [destination requirements](reference/z.usp_BackupDatabase.md).
+The procedure appends server/instance/database/type/timestamped-filename prefixes to these bases (controlled by `@CreateServerInstanceFolder` and `@CreateBackupTypeFolder`). S3 requires SQL Server 2022 or later. URLs use `/` on both operating systems and never create directories or delete old objects. See [destination requirements](reference/z.usp_BackupDatabase.md).
 
 Default filenames include all three components separated by `$`, including
 MSSQLSERVER for a default instance. Override BackupFileNameFormat to omit a
@@ -43,17 +41,25 @@ exec z.usp_BackupDatabase @Databases = N'Application',
     @BackupFileNameFormat = N'{ServerName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
 ```
 
-Schedule filesystem retention independently:
+Pass `@RetentionHours` on `z.usp_BackupDatabase` to remove expired filesystem backups of that `@BackupType` automatically. By default, cleanup protects the latest recovery chain. You can also run [z.usp_CleanupDatabaseBackups](reference/z.usp_CleanupDatabaseBackups.md) directly.
 
 ```sql
+-- Automatic per-type retention during backup (keeps latest full/diff/log chain even if older than 48 hours):
+exec z.usp_BackupDatabase
+	@Databases = N'Application',
+	@BackupType = N'Log',
+	@BackupFolder = N'D:\Backup',
+	@RetentionHours = 48;
+
+-- Standalone cleanup across a database folder or entire backup share:
 exec z.usp_CleanupDatabaseBackups
-	@DatabaseName = N'Application',
-	@DatabaseBackupFolder = N'D:\Backup\ProductionLabel\MSSQLSERVER\Application',
+	@BackupFolder = N'D:\Backup',
 	@RetentionHours = 48,
-	@ShowPlan = 1;
+	@BackupType = 'LOG',
+	@KeepLatestChain = 1;
 ```
 
-Use `@UseBackupHeader = 1` on the cleanup procedure for header-based cleanup. URL retention belongs to storage lifecycle policies or separate provider tooling. Inspect [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) before deletion. Read-only FULL and LOG backups automatically use COPY_ONLY. SQL Server ignores that option for DIFF backups.
+On either procedure, use `@UseBackupHeader = 1` when backup filenames do not follow the standard convention, or set `@KeepLatestChain = 0` for age-based deletion without chain protection. URL retention belongs to storage lifecycle policies or separate provider tooling. See the [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) for file and chain selection. Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions, including automatic `COPY_ONLY` for read-only databases. SQL Server ignores `COPY_ONLY` for `DIFF` backups.
 
 ## Restore a full backup, differential and logs
 
@@ -62,7 +68,7 @@ endpoint, preferring logs when they are sufficient:
 
 ```sql
 exec z.usp_RestoreDatabase
-	@BackupPath = N'D:\Backups\ProductionLabel\MSSQLSERVER\Application',
+	@BackupPath = N'D:\Backup\SQL1\MSSQLSERVER\Application',
 	@TargetDatabaseName = N'Application_Test',
 	@DataFolder = N'E:\Data',
 	@LogFolder = N'F:\Log',
@@ -70,12 +76,14 @@ exec z.usp_RestoreDatabase
 ```
 
 Set ShowPlan = 0 to execute the selected sequence. The default leaves the database
-in NORECOVERY. A missing explicit target requires exactly one usable full-backed
-source family: several fulls of one database count once, and unrelated standalone
-logs/differentials do not add initialization candidates. Two full-backed families
-are ambiguous even when one source name matches the requested target.
+in NORECOVERY. A missing explicit target uses the unique full-backed source family
+(allowing rename) or, when several full-backed families exist in a multi-database
+folder, the unique family matching `@TargetDatabaseName`. Several fulls of one
+database count once, and unrelated standalone logs/differentials do not add
+initialization candidates. Two full-backed families remain ambiguous when neither
+matches `@TargetDatabaseName`.
 An existing compatible RESTORING/STANDBY target selects its native family and
-receives pending backups, ignoring unrelated sources. Explicit replacement of
+receives pending backups, ignoring unrelated sources and newer full backups. Explicit replacement of
 other existing destinations requires ReplaceExisting = 1, the default.
 
 Omit TargetDatabaseName to process each user database under its source name.
@@ -129,14 +137,16 @@ The preview returns the same ordered command table that execution consumes.
 
 ## Parallel backups
 
+Pass `@Threads > 1` on `z.usp_BackupDatabase` to back up multiple databases concurrently through temporary SQL Server Agent worker jobs (`@Threads = 1` or single-database selections run inline):
+
 ```sql
-exec z.usp_BackupDatabasesParallel @Databases = N'UserDatabases',
-    @BackupType = N'Full', @BackupFolder = N'D:\Backups', @MaxConcurrentWorkers = 3;
+exec z.usp_BackupDatabase
+	@Databases = N'UserDatabases',
+	@BackupType = N'Full',
+	@BackupFolder = N'D:\Backups',
+	@Threads = 3;
 ```
 
-Waits for temporary Agent workers, attempts every selected database once and
-throws after completion if any task failed. Inspect retained TaskQueue results.
-Its temporary TaskQueue executors accept the standard `@Parameters nvarchar(max)`
-argument; each wrapper supplies its fixed backup inputs. Cleanup checks
-`z.v_TaskQueueRunningTasks` before dropping those temporary executors.
-See [parallel backup reference](reference/z.usp_BackupDatabasesParallel.md).
+The parent procedure creates one executor procedure and one self-dropping per-database procedure per selected database (queued largest-first), launches up to `@Threads` temporary Agent jobs (capped at the selected database count), waits until every job finishes, drops the executor procedure, and raises summary error `50000` if any database failed or remained incomplete. All database outcomes share one `BatchID` in `z.BackupRestoreHistory`. If the parent request is cancelled, remaining queued procedures skip their backups and drop themselves; if all remaining started worker jobs stop running without Agent auto-deleting them across 5 consecutive 1-second checks, the parent removes those leftover jobs and temporary procedures and raises error `50000`. If the parent session is terminated unexpectedly before cleanup runs, call [z.usp_CleanupBackupRestoreObjects](reference/z.usp_CleanupBackupRestoreObjects.md) on demand to remove leftover procedures and idle temporary jobs.
+
+See [z.usp_BackupDatabase reference](reference/z.usp_BackupDatabase.md).
