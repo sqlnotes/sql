@@ -301,15 +301,22 @@ Set `@Confirm = 1` to proceed. Removal covers `z` plan guides and schema objects
 
 ## z.usp_SetLargeValueOutOfRow
 
-Enables SQL Server's out-of-row storage option for eligible large-value columns throughout the current database. It is used by general maintenance.
+Enables SQL Server's out-of-row storage option for a single table or across the current database. Specify a schema-qualified table name to limit the change to that table.
+
+```sql
+exec z.usp_SetLargeValueOutOfRow @FullTableName = N'dbo.Documents';
+```
+
+General maintenance omits `@FullTableName`, so it processes every table with max-length columns where the option is off. Passing `NULL` has the same effect. If the supplied name does not resolve to an eligible table in the current database, the procedure makes no change. ALTER permission is required. The procedure returns no result set and opens no transaction.
 
 [Source](../../modules/1070%20Procedures/z.usp_SetLargeValueOutOfRow.sql)
 
 ```sql
 create or alter procedure z.usp_SetLargeValueOutOfRow
+(
+	@FullTableName nvarchar(517) = null
+)
 ```
-
-Processes tables with max-length columns where the option is currently off, including tables outside schema `z`. ALTER permission is required. The procedure returns no result set and opens no transaction.
 
 ## z.usp_SkipTrigger
 
