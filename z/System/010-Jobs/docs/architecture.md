@@ -26,6 +26,58 @@ Updating or removing a job retains unused schedule definitions. Orphan cleanup r
 
 [Schedule resolution](reference/z.usp_CreateSchedule.md) describes start-date defaults, reuse and timing drift.
 
+## Worker pools
+
+A worker pool runs a set of generated task procedures in parallel through
+temporary SQL Server Agent jobs. The parent chooses the task count and creates
+the tasks. The worker count controls the number of Agent jobs.
+
+1. Call `z.usp_WorkerPoolGetNames` for an `ActionID` and a reserved task name prefix.
+2. Create parameterless procedures in schema `z` using the returned
+   `usp_WorkerPool_<32 hex digits>_Task_` prefix and a unique suffix for each task.
+   Each task handles its own errors and drops itself after its attempt.
+3. Call `z.usp_WorkerPoolStart` in the same SQL request after committing any
+   task-definition transaction, with implicit transactions off. Start creates
+   and commits `@WorkerCount` unscheduled jobs, requests each start once, and
+   gives Agent three seconds to start them before checking for deletion. A
+   worker with no matching tasks exits and Agent deletes its job.
+
+Every job invokes the installed `z.usp_WorkerPoolExecutor`. It scans that action's
+task names in order, skipping procedures held by other workers. A semaphore
+protects each task during execution. If a worker is stopped before dropping its
+task and the parent is still active, another worker can execute the remaining
+procedure.
+
+Run the parent as a T-SQL SQL Server Agent job step on a fresh connection.
+GetNames builds the `ActionID` from the UTC creation time, the next value of
+`z.SeqGeneralID`, and the parent session ID. The first nine bytes of the binary
+identifier contain the `datetime2(7)` timestamp. GetNames publishes
+`z.WorkerPool:<ActionID>` as the parent's `CONTEXT_INFO`.
+`z.fn_WorkerPoolParentContext` formats the marker, and
+`z.fn_WorkerPoolIsParentActive` matches it against active requests. Keep the
+marker intact and use one action at a time on the parent connection.
+When the parent request disappears, workers skip execution and drop unclaimed
+tasks they find. Tasks in progress can finish. Start clears the marker on
+normal return or when it catches an error during job processing.
+
+Start returns a summary and one result per worker. The summary reports start
+failures, confirmed stops, and whether all temporary jobs were removed.
+The generated tasks are responsible for dropping themselves. A rejected start
+is reported after the accepted jobs finish, and cleanup can reclaim its idle
+job. Start waits for Agent to delete the accepted jobs. If Agent confirms a
+stop and the job still exists, Start deletes that job and waits for the
+remaining jobs. It reports the stopped worker and run as Incomplete, then
+raises an error.
+
+Use `z.usp_WorkerPoolCleanup` with an `ActionID` to reclaim an abandoned run or omit
+it to sweep abandoned runs in the current database. Cleanup defers an active
+parent, running or queued jobs, and procedures protected by a task semaphore.
+
+Run the parent, workers, and cleanup with access to the Jobs routines and task
+procedures and the permissions required for their Agent and procedure
+operations. Workers and cleanup must be able to see the parent's SQL request to
+distinguish active runs from abandoned ones.
+
 ## Integration constraints
 
 Preview schedules before creating a job. No conversion rows can mean invalid input or an overlength name; the validator supplies input diagnostics. Agent Start and Idle schedules are supported. Running checks observe visible Agent sessions and do not replace a job-history report.
