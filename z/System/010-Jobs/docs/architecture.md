@@ -28,55 +28,55 @@ Updating or removing a job retains unused schedule definitions. Orphan cleanup r
 
 ## Worker pools
 
-A worker pool runs a set of generated task procedures in parallel through
-temporary SQL Server Agent jobs. The parent chooses the task count and creates
-the tasks. The worker count controls the number of Agent jobs.
+Use a worker pool when a procedure needs to run a batch of generated, parameterless T-SQL task procedures in parallel through temporary SQL Server Agent jobs without creating persistent queue tables. The caller generates the task procedures and owns any status or error recording; Jobs creates and starts the temporary worker jobs, executes the tasks concurrently, and cleans up completed or stopped worker resources.
 
-1. Call `z.usp_WorkerPoolGetNames` for an `ActionID` and a reserved task name prefix.
-2. Create parameterless procedures in schema `z` using the returned
-   `usp_WorkerPool_<32 hex digits>_Task_` prefix and a unique suffix for each task.
-   Each task handles its own errors and drops itself after its attempt.
-3. Call `z.usp_WorkerPoolStart` in the same SQL request after committing any
-   task-definition transaction, with implicit transactions off. Start creates
-   and commits `@WorkerCount` unscheduled jobs, requests each start once, and
-   gives Agent three seconds to start them before checking for deletion. A
-   worker with no matching tasks exits and Agent deletes its job.
+### Workflow
 
-Every job invokes the installed `z.usp_WorkerPoolExecutor`. It scans that action's
-task names in order, skipping procedures held by other workers. A semaphore
-protects each task during execution. If a worker is stopped before dropping its
-task and the parent is still active, another worker can execute the remaining
-procedure.
+1. Call `z.usp_WorkerPoolGetNames` to allocate `@ActionID`, get `@TaskProcedurePrefix`, and set the parent request's `CONTEXT_INFO` marker (`z.WorkerPool:<ActionID>`).
+2. Create one parameterless procedure per unit of work in schema `z` whose name starts with `@TaskProcedurePrefix` (`usp_WorkerPool_<32 hex digits>_Task_`) plus a unique suffix. Each task procedure should handle its own errors and drop itself when done. Commit any open transaction before starting workers.
+3. Call `z.usp_WorkerPoolStart` on the same SQL request with implicit transactions off.
 
-Run the parent as a T-SQL SQL Server Agent job step on a fresh connection.
-GetNames builds the `ActionID` from the UTC creation time, the next value of
-`z.SeqGeneralID`, and the parent session ID. The first nine bytes of the binary
-identifier contain the `datetime2(7)` timestamp. GetNames publishes
-`z.WorkerPool:<ActionID>` as the parent's `CONTEXT_INFO`.
-`z.fn_WorkerPoolParentContext` formats the marker, and
-`z.fn_WorkerPoolIsParentActive` matches it against active requests. Keep the
-marker intact and use one action at a time on the parent connection.
-When the parent request disappears, workers skip execution and drop unclaimed
-tasks they find. Tasks in progress can finish. Start clears the marker on
-normal return or when it catches an error during job processing.
+```sql
+declare	@ActionID uniqueidentifier,
+		@TaskPrefix sysname,
+		@Sql nvarchar(max);
 
-Start returns a summary and one result per worker. The summary reports start
-failures, confirmed stops, and whether all temporary jobs were removed.
-The generated tasks are responsible for dropping themselves. A rejected start
-is reported after the accepted jobs finish, and cleanup can reclaim its idle
-job. Start waits for Agent to delete the accepted jobs. If Agent confirms a
-stop and the job still exists, Start deletes that job and waits for the
-remaining jobs. It reports the stopped worker and run as Incomplete, then
-raises an error.
+exec z.usp_WorkerPoolGetNames
+	@ActionID = @ActionID output,
+	@TaskProcedurePrefix = @TaskPrefix output;
 
-Use `z.usp_WorkerPoolCleanup` with an `ActionID` to reclaim an abandoned run or omit
-it to sweep abandoned runs in the current database. Cleanup defers an active
-parent, running or queued jobs, and procedures protected by a task semaphore.
+select	@Sql = N'create procedure [z].' + quotename(@TaskPrefix + N'00001') + N'
+as
+begin
+	set nocount, xact_abort on;
+	begin try
+		exec dbo.usp_DoUnitOfWork @ItemID = 1;
+	end try
+	begin catch
+		if @@trancount > 0
+			rollback;
+		-- Record or handle the task error as needed.
+	end catch;
+	drop procedure if exists [z].' + quotename(@TaskPrefix + N'00001') + N';
+end;';
+exec(@Sql);
 
-Run the parent, workers, and cleanup with access to the Jobs routines and task
-procedures and the permissions required for their Agent and procedure
-operations. Workers and cleanup must be able to see the parent's SQL request to
-distinguish active runs from abandoned ones.
+exec z.usp_WorkerPoolStart @ActionID = @ActionID, @WorkerCount = 4;
+```
+
+### Contracts and behavior
+
+- **`z.usp_WorkerPoolGetNames`** ([SQL](../modules/1070%20Procedures/z.usp_WorkerPoolGetNames.sql)): Generates `@ActionID` from UTC creation time, `z.SeqGeneralID`, and `@@spid`, derives `@TaskProcedurePrefix`, and sets `CONTEXT_INFO` via `z.fn_WorkerPoolParentContext`.
+- **`z.usp_WorkerPoolStart`** ([SQL](../modules/1070%20Procedures/z.usp_WorkerPoolStart.sql)): Requires autocommit mode (`@@trancount = 0`, `IMPLICIT_TRANSACTIONS OFF`), a non-null `@ActionID`, and a positive `@WorkerCount`. If zero matching task procedures exist, it clears `CONTEXT_INFO` and returns immediately. If the effective worker count (`min(@WorkerCount, task count)`) is `1`, it runs `z.usp_WorkerPoolExecutor` inline on the caller's session without creating SQL Server Agent jobs. Otherwise it launches `min(@WorkerCount, task count)` unscheduled self-deleting Agent jobs (`@DeleteAfterExecution = 3`), waits until all worker jobs are gone or no worker job is running across three consecutive 1-second checks, clears `CONTEXT_INFO`, and calls `z.usp_WorkerPoolCleanup` for `@ActionID`. It returns no result sets of its own (generated task procedures should not emit result sets) and does not inspect or throw on individual task or worker outcomes.
+- **`z.usp_WorkerPoolExecutor`** ([SQL](../modules/1070%20Procedures/z.usp_WorkerPoolExecutor.sql)): Invoked by each temporary worker job (or inline by `z.usp_WorkerPoolStart`) with `@ActionID`. Scans matching `z.usp_WorkerPool_<32 hex digits>_Task_*` procedures in name order, exits immediately if `z.fn_WorkerPoolIsParentActive(@ActionID)` returns `0`, and claims each task with a non-blocking session semaphore (`z.WorkerPoolTask:<object_id>`). If a task procedure throws an unhandled error or leaves a transaction open, the executor rolls back, prints the error message, drops the task procedure if it still exists, releases the semaphore, and continues to the next task.
+- **`z.usp_WorkerPoolCleanup`** ([SQL](../modules/1070%20Procedures/z.usp_WorkerPoolCleanup.sql)): Accepts an optional `@ActionID` (or sweeps all WorkerPool actions in the current database when `NULL`). Returns no result sets. Skips any action whose parent request is active (`z.fn_WorkerPoolIsParentActive = 1`) or that still has a running worker job (`z.fn_IsSQLJobRunning = 1`), removes idle matching Agent jobs via `z.usp_RemoveServiceJob`, and drops leftover task procedures while holding each task's session semaphore.
+- **`z.fn_WorkerPoolParentContext` / `z.fn_WorkerPoolIsParentActive`** ([ParentContext](../modules/1010%20Functions/z.fn_WorkerPoolParentContext.sql), [IsParentActive](../modules/1020%20Functions/z.fn_WorkerPoolIsParentActive.sql)): Format `'z.WorkerPool:<ActionID>'` bound to the calling request's `(session_id, request_id, start_time)` and verify that exact request is still active in `sys.dm_exec_requests`.
+
+### Operational limits
+
+- WorkerPool relies on the caller's `CONTEXT_INFO` on the active SQL request. Run one WorkerPool action at a time per connection, and do not modify `CONTEXT_INFO` in either the parent batch (between `z.usp_WorkerPoolGetNames` and `z.usp_WorkerPoolStart`) or generated task procedures (especially when running inline with effective worker count `1`).
+- Workers and cleanup require permission to observe the parent request in `sys.dm_exec_requests` (`VIEW SERVER STATE` on SQL Server 2019, `VIEW SERVER PERFORMANCE STATE` on SQL Server 2022+) as well as `msdb` job execution/deletion and `z` procedure execution/drop permissions.
+- Complete Agent job names (`z_(<DatabaseName>)_WorkerPool_<32 hex digits>_<n>`) must fit SQL Agent's 128-character limit; `z.usp_WorkerPoolStart` rejects database names that exceed this limit.
 
 ## Integration constraints
 

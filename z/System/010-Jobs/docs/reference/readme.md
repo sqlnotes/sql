@@ -19,6 +19,8 @@ Use the creation procedures to define jobs and schedules, the lifecycle procedur
 | `z.fn_SQLAgentScheduleTimeToTime` | [Reference](supporting-objects.md#zfn_sqlagentscheduletimetotime) | [SQL](../../modules/1010%20Functions/z.fn_SQLAgentScheduleTimeToTime.sql) |
 | `z.fn_ToSQLAgentSchedule` | [Reference](z.fn_ToSQLAgentSchedule.md) | [SQL](../../modules/1020%20Functions/z.fn_ToSQLAgentSchedule.sql) |
 | `z.fn_ValidateScheduleParameter` | [Reference](z.fn_ValidateScheduleParameter.md) | [SQL](../../modules/1010%20Functions/z.fn_ValidateScheduleParameter.sql) |
+| `z.fn_WorkerPoolIsParentActive` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1020%20Functions/z.fn_WorkerPoolIsParentActive.sql) |
+| `z.fn_WorkerPoolParentContext` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1010%20Functions/z.fn_WorkerPoolParentContext.sql) |
 | `z.usp_CreateSchedule` | [Reference](z.usp_CreateSchedule.md) | [SQL](../../modules/1070%20Procedures/z.usp_CreateSchedule.sql) |
 | `z.usp_CreateServiceJob` | [Reference](z.usp_CreateServiceJob.md) | [SQL](../../modules/1070%20Procedures/z.usp_CreateServiceJob.sql) |
 | `z.usp_DisableServiceJob` | [Reference](z.usp_DisableServiceJob.md) | [SQL](../../modules/1070%20Procedures/z.usp_DisableServiceJob.sql) |
@@ -28,4 +30,8 @@ Use the creation procedures to define jobs and schedules, the lifecycle procedur
 | `z.usp_RemoveServiceJob` | [Reference](z.usp_RemoveServiceJob.md) | [SQL](../../modules/1070%20Procedures/z.usp_RemoveServiceJob.sql) |
 | `z.usp_StartServiceJob` | [Reference](z.usp_StartServiceJob.md) | [SQL](../../modules/1070%20Procedures/z.usp_StartServiceJob.sql) |
 | `z.usp_StopServiceJob` | [Reference](z.usp_StopServiceJob.md) | [SQL](../../modules/1070%20Procedures/z.usp_StopServiceJob.sql) |
+| `z.usp_WorkerPoolCleanup` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolCleanup.sql) |
+| `z.usp_WorkerPoolExecutor` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolExecutor.sql) |
+| `z.usp_WorkerPoolGetNames` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolGetNames.sql) |
+| `z.usp_WorkerPoolStart` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolStart.sql) |
 | `z.v_ServiceJobs` | [Reference](supporting-objects.md#zv_servicejobs) | [SQL](../../modules/1020%20Views/z.v_ServiceJobs.sql) |
