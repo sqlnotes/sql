@@ -266,6 +266,19 @@ Accepts CR, LF and CRLF line endings. Empty or NULL input returns no rows; empty
 
 Formerly `z.fn_ReadLinesFromString`; update callers before deploying. System post removes the old name.
 
+## z.fn_IntToBase36
+
+Encodes a nonnegative `int` using `0–9` and lowercase `a–z`. Use the six-character form to preserve numeric order when sorting under a binary collation such as `Latin1_General_100_BIN2`.
+
+```sql
+select	z.fn_IntToBase36(36, 0) as Compact, -- 10
+		z.fn_IntToBase36(36, 1) as FixedLength; -- 000010
+```
+
+`z.fn_IntToBase36(@Number int, @IsFixedLength bit)` returns `varchar(6)`. Pass `1` to pad on the left with zeros or `0` to return the shortest form. Zero returns `000000` or `0`, respectively. A negative number or a NULL argument returns NULL.
+
+[Source](../../modules/1010%20Functions/z.fn_IntToBase36.sql)
+
 ## z.fn_FormatDurationMilliseconds
 
 Formats a duration for display, keeping the number of days, time of day and milliseconds.
