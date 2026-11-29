@@ -54,7 +54,7 @@ where s.name = @SchemaName collate catalog_default
 			cross apply string_split(f.Patterns, N',') p
 		where trim(p.value) <> N'';
 
-		declare cDatabases cursor local forward_only static read_only for
+		declare cDatabases cursor local static for
 			select	d.name
 			from sys.databases d
 			where d.state = 0 and has_dbaccess(d.name) = 1
