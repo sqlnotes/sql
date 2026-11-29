@@ -2,7 +2,7 @@
 
 [Object index](readme.md)
 
-Use these views to inspect columns, indexes, constraints and partitions in the current database. They give SQL Server metadata consistent names and useful SQL fragments for reporting and script generation. The sequence supports the timestamped identifiers used by other Schema Z features.
+Use these views to inspect columns, indexes, constraints and partitions in the current database. They give SQL Server metadata consistent names and useful SQL fragments for reporting and script generation. The sequences supply values for generated identifiers.
 
 ## z.SeqGeneralID
 
@@ -13,6 +13,12 @@ Supplies the sequence part of a Schema Z bigint identifier. Get a value with `ne
 Use its value with a datetime in [z.fn_GenerateZSequenceID](functions.md#zfn_generatezsequenceid) to create a datetime-encoded `bigint` ID: seconds since 1900 form the higher bits, and the sequence supplies the low 28 bits. [z.fn_DecodeZSequenceID](functions.md#zfn_decodezsequenceid) retrieves the datetime and sequence components. See the [generate and decode example](../usage.md#generate-and-decode-an-identifier).
 
 Sequence consumption needs appropriate sequence access and is not rolled back; cache loss/restarts can create gaps. Cycling means reuse is possible.
+
+## z.SeqInt
+
+Generates positive `int` IDs. Use `next value for z.SeqInt` to allocate an ID in the current database.
+
+Values start at 1 and increase by 1 through 2147483647. After the maximum is issued, the next request fails. Rollbacks and loss of cached values can leave gaps. [Source](../../baseline/1010%20Sequences/z.SeqInt.sql)
 
 ## Catalog views
 

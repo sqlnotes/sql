@@ -2,29 +2,30 @@ create or alter procedure z.usp_CreateSyncPublisher
 (
 	@PublisherName nvarchar(128),
 	@PublisherID int = null output,
-	@TargetConnectionID	int = null,
-	@SourceConnectionID	int = null,
-	@UseReadOnlyAGReplica bit = 0,
-	@FilterConnectionID int = null,
-	@MaxInitializationTasks int = null,
-	@MaxIncrementalTasks int = null,
-	@SyncIntervalMS bigint = null,
-	@ETLCodebase nvarchar(256) = null,
-	@IsActive bit = 0
+	@TargetConnectionID int = null,
+	@SourceConnectionID int = null,
+	@MaxInitializationTasks int = 3,
+	@MaxIncrementalTasks int = 3,
+	@SyncIntervalInSecond int = 30,
+	@IsActive bit = 0,
+	@Description nvarchar(max) = null
 )
 as
 begin
-	set nocount on
-	select @PublisherID = PublisherID
-	from z.SyncPublisher
-	where Name = @PublisherName
+	set nocount, xact_abort on;
+
+	select @PublisherID = PublicationID
+	from z.SyncPublication
+	where Name = @PublisherName;
 	if @@rowcount = 0
 	begin
-		insert into z.SyncPublisher(Name, TargetConnectionID, IsActive, SourceConnectionID, UseReadOnlyAGReplica, FilterConnectionID, MaxInitializationTasks, MaxIncrementalTasks, SyncIntervalMS, ETLCodebase)
-			values(@PublisherName, @TargetConnectionID, @IsActive, @SourceConnectionID, @UseReadOnlyAGReplica, @FilterConnectionID, @MaxInitializationTasks, @MaxIncrementalTasks, @SyncIntervalMS, @ETLCodebase)
-		select @PublisherID = scope_identity()
+		declare @InsertedPublication table (PublicationID int not null);
+		insert into z.SyncPublication(Name, Description, SourceConnectionID, TargetConnectionID, MaxInitializationTasks,
+									  MaxIncrementalTasks, SyncIntervalInSecond, IsActive)
+			output inserted.PublicationID into @InsertedPublication
+			values(@PublisherName, @Description, @SourceConnectionID, @TargetConnectionID, @MaxInitializationTasks,
+				   @MaxIncrementalTasks, @SyncIntervalInSecond, @IsActive);
+		set @PublisherID = (select PublicationID from @InsertedPublication);
 	end
 end
-
-
 go

@@ -44,7 +44,7 @@ end
 begin
 	exec(''create schema '+quotename(@SchemaName)+''');
 end'
-	create table #1 (ID int identity(1,1) primary key, Type nvarchar(50) not null,ObjectName nvarchar(512), Definition nvarchar(max),ParentObjectName nvarchar(512))
+	create table #1 (Type nvarchar(50) not null, ObjectName nvarchar(512), Definition nvarchar(max), ParentObjectName nvarchar(512))
 	insert into #1(Type, ParentObjectName, ObjectName, Definition)
 		select	'Table',
 				schema_name(t.schema_id)+'.'+t.name,
@@ -177,7 +177,7 @@ begin
 	(
 		select *,
 		case Type
-			when 'Table ' then 1
+			when 'Table' then 1
 			when 'PrimaryKey' then 2
 			when 'UniqueKey' then 3
 			when 'UniqueIndex' then 4
@@ -192,6 +192,7 @@ begin
 	(
 		select Definition +''
 		from x0
+		order by Ordinal, ObjectName
 		for xml path(''), type
 	).value('.', 'nvarchar(max)') + 'end
 commit'

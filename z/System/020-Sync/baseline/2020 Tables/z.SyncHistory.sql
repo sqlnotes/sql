@@ -2,7 +2,7 @@ if object_id('z.SyncHistory', 'U') is null
 begin
 	create table z.SyncHistory
 	(
-		SyncHistoryID bigint identity(1,1) not null,
+		SyncHistoryID bigint not null constraint DF_z_SyncHistory_SyncHistoryID default (next value for z.SeqInt),
 		ConfigID int not null,
 		FromValue sql_variant,
 		ToValue sql_variant,

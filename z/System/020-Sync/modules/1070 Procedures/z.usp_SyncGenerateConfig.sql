@@ -14,37 +14,27 @@ begin
 	declare @TableName nvarchar(128) = object_name(object_id(@FullTableName)),
 			@SchemaName nvarchar(128) = object_schema_name(object_id(@FullTableName)),
 			@InterfaceName nvarchar(128) = quotename(object_schema_name(object_id(@FullTableName))) + '.' + quotename(object_name(object_id(@FullTableName)) + '_Interface'),
-			@ConfigName varchar(128) = z.fn_SyncGetConfigName(@publisherID, @FullTableName),
-			@ColumnList nvarchar(max), @ColumnListChangeTracking nvarchar(max), @FilterProcedure nvarchar(128) = 'z.usp_SyncFilterRowVersion', @FilterField nvarchar(128) = 'RowVersion',
+			@ConfigName varchar(128) = z.fn_SyncGetConfigName(@PublisherID, @FullTableName),
+			@ColumnList nvarchar(max), @ColumnListChangeTracking nvarchar(max), @SyncFilterID int, @FilterField nvarchar(128) = 'RowVersion',
 			@InitialQuery nvarchar(max), @FilteredQuery nvarchar(max), @BatchSize int = 1500, @TargetObjectFieldList nvarchar(max),
 			@ColumnListChangeDataCapture nvarchar(max)
 
-	select @FullTableName = quotename(@SchemaName) + '.' + quotename(@TableName), @ConfigID = null
+	select @FullTableName = quotename(@SchemaName) + '.' + quotename(@TableName), @ConfigID = null;
+	if @SyncMethod is null or @SyncMethod not in ('ChangeTracking', 'ChangeDataCapture', 'RowVersion', 'Snapshot')
+		throw 50000, 'SyncMethod must be ChangeTracking, ChangeDataCapture, RowVersion, or Snapshot.', 1;
+	select @SyncFilterID = FilterID from z.SyncFilter where Name = @SyncMethod;
+	if @SyncFilterID is null
+		throw 50000, 'Run the Sync filter data initializer before generating a config.', 1;
 	if @SyncMethod = 'ChangeTracking'
 	begin
 		if @@trancount = 0
 			exec z.usp_SyncEnableChangeTrackingOnDB
 		exec z.usp_SyncEnableChangeTracking null, null, @FullTableName
-		select @FilterProcedure = 'z.usp_SyncFilterChangeTracking'
 	end
 	else if @SyncMethod = 'ChangeDataCapture'
 	begin
 		exec z.usp_SyncEnableChangeDataCaptureOnDB
 		exec z.usp_SyncEnableChangeDataCapture null, null, @FullTableName
-		select @FilterProcedure = 'z.usp_SyncFilterChangeDataCapture'
-	end
-	else if @SyncMethod = 'RowVersion'
-	begin
-		select @FilterProcedure = 'z.usp_SyncFilterRowVersion'
-	end
-	else if @SyncMethod = 'Snapshot'
-	begin
-		select @FilterProcedure = 'z.usp_SyncFilterSnapshot'
-	end
-	else
-	begin
-		raiserror('Only SyncMethod ChangeDataCapture, ChangeTracking, RowVersion, and Snapshot are supported. %s is not supported.', 16, 1, @SyncMethod)
-		return
 	end
 
 	create table #TargetDefinition(ObjectID int null,SchemaName nvarchar(128) null,ObjectName nvarchar(128) null,ColumnName nvarchar(128) null,ColumnID int null,PrimaryKeyOrder int null,DataLength smallint not null,DataType nvarchar(171) null,IsNullable bit null,ReadOnly bit null,CollationName sysname null,IsIdentity bit null,IsComputed bit null,ComputedColumnDefinition nvarchar(max) null,IsTimestamp bit null,SystemType nvarchar(128) null,UserType nvarchar(128) null,MaxLength smallint not null,DataTypeByUserType nvarchar(171) null)
@@ -124,47 +114,37 @@ order by ___IsDeleted___ desc'
 			select	@InitialQuery = cast('select ' as nvarchar(max)) + @ColumnList + ' from ' + @FullTableName + ' a0'
 			select	@FilteredQuery = @InitialQuery
 		end
-	select @ConfigID = ConfigID from z.SyncConfig where Name = @ConfigName
+	declare @Changed bit;
+	select @ConfigID = c.ConfigID,
+			@Changed = iif(c.TargetObjectFieldList <> @TargetObjectFieldList or c.TargetObject <> @InterfaceName
+							or c.SourceTable <> @FullTableName or c.SourceTable is null or c.SyncFilterID <> @SyncFilterID
+							or exists (select c.PublicationID except select @PublisherID), 1, 0)
+	from z.SyncConfig c
+	where c.Name = @ConfigName;
 	if @@rowcount = 0
 	begin
-		insert into z.SyncConfig(Name, InitializationQuery, FilterProcedure, FilteredQuery, SourceTable, FilterField, TargetObject, TargetObjectFieldList, BatchSize, IsActive)
-			values(@ConfigName, @InitialQuery, @FilterProcedure, @FilteredQuery, @FullTableName, @FilterField, @InterfaceName, @TargetObjectFieldList, @BatchSize, @Activate)
-		select @ConfigID = scope_identity(), @NeedInitialize = 1
-		return
+		declare @InsertedConfig table (ConfigID int not null);
+		insert into z.SyncConfig(Name, PublicationID, InitializationQuery, SyncFilterID, FilteredQuery, SourceTable,
+								 FilterField, TargetObject, TargetObjectFieldList, BatchSize, IsActive)
+			output inserted.ConfigID into @InsertedConfig
+			values(@ConfigName, @PublisherID, @InitialQuery, @SyncFilterID, @FilteredQuery, @FullTableName,
+				   @FilterField, @InterfaceName, @TargetObjectFieldList, @BatchSize, @Activate);
+		set @ConfigID = (select ConfigID from @InsertedConfig);
+		set @NeedInitialize = 1;
+		return;
 	end
-	update z.SyncConfig
-		set IsActive = @Activate,
-			InitializationQuery = @InitialQuery,
-			FilterProcedure = @FilterProcedure,
-			FilteredQuery = @FilteredQuery,
-			SourceTable = @FullTableName,
-			FilterField = @FilterField,
-			TargetObject = @InterfaceName,
-			TargetObjectFieldList = @TargetObjectFieldList,
-			BatchSize = @BatchSize
-	where ConfigID = @ConfigID
 
-	if @NeedInitialize = 1
-		delete z.SyncProgress where ConfigID = @ConfigID
-	if @UpdateAndInitializeWhenNeeded = 1
+	update z.SyncConfig
+		set PublicationID = @PublisherID, IsActive = @Activate, InitializationQuery = @InitialQuery,
+			SyncFilterID = @SyncFilterID, FilteredQuery = @FilteredQuery, SourceTable = @FullTableName,
+			FilterField = @FilterField, TargetObject = @InterfaceName, TargetObjectFieldList = @TargetObjectFieldList,
+			BatchSize = @BatchSize
+	where ConfigID = @ConfigID;
+
+	if @NeedInitialize = 1 or (@UpdateAndInitializeWhenNeeded = 1 and @Changed = 1)
 	begin
-		update c
-			set Name = @ConfigName, InitializationQuery = @InitialQuery, FilterProcedure = @FilterProcedure, FilteredQuery = @FilteredQuery,  SourceTable = @FullTableName, FilterField = @FilterField, TargetObject = @InterfaceName, TargetObjectFieldList = @TargetObjectFieldList, BatchSize = @BatchSize, IsActive = @Activate
-		from z.SyncConfig c
-		where c.ConfigID =@ConfigID
-			and (
-					c.TargetObjectFieldList <> @TargetObjectFieldList
-					or c.TargetObject <> @InterfaceName
-					or c.SourceTable <> @FullTableName
-					or c.FilterProcedure = @FilterProcedure
-				)
-		if @@rowcount >0
-		begin
-			delete z.SyncProgress where ConfigID = @ConfigID
-			select @NeedInitialize = 1
-		end
+		delete z.SyncProgress where ConfigID = @ConfigID;
+		set @NeedInitialize = 1;
 	end
 end
-
-
 go

@@ -1,43 +1,42 @@
 create or alter procedure z.usp_SyncStart
 (
 	@ConfigID int,
-	@SQL nvarchar(max) output,
-	@SQL1 nvarchar(max) output
+	@SQL nvarchar(max) = null output,
+	@SQL1 nvarchar(max) = null output,
+	@SourceSessionID int = null,
+	@TargetSessionID int = null,
+	@ClientHostName nvarchar(128) = null,
+	@ClientHostID int = null
 )
 as
 begin
-	set nocount on
-	declare @FilterProcedure nvarchar(256), @SourceTable nvarchar(256), @Date datetime2(7) = sysdatetime(),
-			@ExecuteSQL bit
-	select	@ConfigID = c.ConfigID, @FilterProcedure = c.FilterProcedure,
-			@SourceTable = quotename(object_schema_name(object_id(c.SourceTable))) + '.' + quotename(object_name(object_id(c.SourceTable))),
-			@ExecuteSQL = case when p.SourceConnectionID is null and p.UseReadOnlyAGReplica = 0 then 1 else 0 end
+	set nocount, xact_abort on;
+
+	declare @FilterName nvarchar(128), @SourceTable nvarchar(256), @SourceDatabaseName sysname,
+			@StartDate datetime2(7) = sysdatetime(), @IsLocalSource bit;
+	select	@FilterName = f.Name, @SourceTable = c.SourceTable, @SourceDatabaseName = sc.DatabaseName,
+			@IsLocalSource = iif(sc.ConnectionString is null, 1, 0)
 	from z.SyncConfig c
-		left join z.SyncPublisherTable t on t.ConfigID = c.ConfigID
-		left join z.SyncPublisher p on p.PublisherID = t.PublisherID
-	where c.ConfigID = @ConfigID
-		and c.IsActive = 1
+		inner join z.SyncFilter f on f.FilterID = c.SyncFilterID
+		left join z.SyncPublication p on p.PublicationID = c.PublicationID
+		left join z.SyncConnection sc on sc.ConnectionID = p.SourceConnectionID
+	where c.ConfigID = @ConfigID and c.IsActive = 1
+		and (c.PublicationID is null or p.IsActive = 1);
 	if @@rowcount = 0
-	begin
-		raiserror('Could not find an active Sync config %i', 16, 1, @ConfigID)
-		return
-	end
+		throw 50000, 'Could not find an active Sync config.', 1;
 
-	exec z.usp_UpdateSyncProgress @ConfigID = @ConfigID, @StartDate = @Date
+	exec z.usp_UpdateSyncProgress @ConfigID = @ConfigID, @StartDate = @StartDate,
+								@SourceSessionID = @SourceSessionID, @TargetSessionID = @TargetSessionID,
+								@ClientHostName = @ClientHostName, @ClientHostID = @ClientHostID;
 
-	if @FilterProcedure like '%ChangeTracking%' and @SourceTable is not null
-	begin
-		exec z.usp_SyncEnableChangeTracking @ServerName = null, @DatabaseName = null, @TableName = @SourceTable, @SQL = @SQL output, @SQL1 = @SQL1 output, @ExecuteSQL = @ExecuteSQL
-	end
-	else if @FilterProcedure like '%ChangeDataCapture%' and @SourceTable is not null
-	begin
-		exec z.usp_SyncEnableChangeDataCapture @ServerName = null, @DatabaseName = null, @TableName = @SourceTable, @SQL = @SQL output, @SQL1 = @SQL1 output, @ExecuteSQL = @ExecuteSQL
-	end
-	if @ExecuteSQL = 1
-	begin
-		select @SQL = null, @SQL1 = null
-	end
+	select @SQL = null, @SQL1 = null;
+	if @SourceTable is not null and @FilterName = N'ChangeTracking'
+		exec z.usp_SyncEnableChangeTracking @ServerName = null, @DatabaseName = @SourceDatabaseName, @TableName = @SourceTable,
+											@SQL = @SQL output, @SQL1 = @SQL1 output, @ExecuteSQL = @IsLocalSource;
+	else if @SourceTable is not null and @FilterName = N'ChangeDataCapture'
+		exec z.usp_SyncEnableChangeDataCapture @DatabaseName = @SourceDatabaseName, @TableName = @SourceTable,
+												@SQL = @SQL output, @SQL1 = @SQL1 output, @ExecuteSQL = @IsLocalSource;
+	if @IsLocalSource = 1
+		select @SQL = null, @SQL1 = null;
 end
-
-
 go

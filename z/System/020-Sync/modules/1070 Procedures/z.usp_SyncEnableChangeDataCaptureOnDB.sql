@@ -11,12 +11,12 @@ begin
 	set nocount on
 	set xact_abort off
 	declare @RetentionMinutes int  = @RetentionDays * 1440
-	select @DatabaseName = isnull(@DatabaseName,db_name())
-	select @SQL = 'if not exists(select * from sys.databases where name = '+quotename(@DatabaseName , '''')+' and is_cdc_enabled = 1)
+	select @SQL = N'declare @CurrentDatabase sysname = db_name();
+	if not exists(select 1 from sys.databases where database_id = db_id() and is_cdc_enabled = 1)
 	begin
-		if z.fn_IsAmazonRDS() = 1
+		if @@servername like ''EC2AMAZ%'' and object_id(N''msdb.dbo.rds_cdc_enable_db'') is not null
 		begin
-			exec msdb.dbo.rds_cdc_enable_db '+quotename(@DatabaseName , '''')+'
+			exec msdb.dbo.rds_cdc_enable_db @CurrentDatabase;
 		end
 		else
 		begin

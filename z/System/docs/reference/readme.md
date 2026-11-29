@@ -7,7 +7,7 @@ Choose a topic below to find the object for your task. Reference pages explain i
 | Reference | Contents |
 | --- | --- |
 | [Functions](functions.md) | Every shared function: strings, dates, IDs, environment and SQL generation |
-| [Catalog and baseline](catalog.md) | Sequence and every catalog view |
+| [Catalog and baseline](catalog.md) | Sequences and every catalog view |
 | [Schema copy](schema-copy.md) | Generation, execution, permissions and copy limits |
 | [Coordination](coordination.md) | Semaphores and trigger flags |
 | [Settings](settings.md) | Database-local key/value table, getter and setter |

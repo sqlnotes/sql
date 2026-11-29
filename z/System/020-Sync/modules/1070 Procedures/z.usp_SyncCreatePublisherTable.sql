@@ -18,15 +18,6 @@ begin
 	exec z.usp_SyncGenerateConfig @PublisherID = @PublisherID, @FullTableName = @TableName, @ConfigID = @ConfigID output, @SyncMethod = @SyncMethod
 	exec z.usp_SyncGenerateInitializationScript @FullTableName = @TableName, @DropTable = @DropTable output, @CreateSchema = @CreateSchema output, @CreateTable = @CreateTable output, @CreateInterface = @CreateInterface output, @CreateTrigger = @CreateTrigger output, @SyncMethod = @SyncMethod, @AlternatePrimaryKey = @AlternatePrimaryKey
 	begin transaction
-	merge z.SyncPublisherTable t
-	using(select @PublisherID as PublisherID) s on t.PublisherID = s.PublisherID and t.TableName = @TableName
-	when not matched then
-		insert(PublisherID, TableName, ConfigID)
-			values(@PublisherID, @TableName, @ConfigID)
-	when matched and t.ConfigID <> @ConfigID then
-		update set ConfigID = @ConfigID
-	;
-
 	;with s as
 	(
 		select ScriptOrder, Script
