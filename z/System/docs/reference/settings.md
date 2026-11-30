@@ -56,14 +56,15 @@ create or alter procedure z.usp_SetSetting
 (
 	@Name nvarchar(200),
 	@Value nvarchar(max),
-	@Description nvarchar(1000) = null
+	@Description nvarchar(1000) = null,
+	@InsertOnly bit = 0
 )
 ```
 
 The procedure trims trailing spaces from names and skips null and blank names.
-An insert requires a non-null value. For an existing setting, a null value
-deletes the row. Otherwise, the procedure compares the values using the
-database's normal string comparison rules. Equal values skip the entire update,
+An insert requires a non-null value. When `@InsertOnly = 1`, an existing setting
+is left unchanged (neither updated nor deleted). Otherwise, for an existing
+setting, a null value deletes the row, and equal values skip the entire update,
 including any supplied description. On a value change, a null description
 preserves the existing text and an empty string clears it. A new row may have
 a null description.

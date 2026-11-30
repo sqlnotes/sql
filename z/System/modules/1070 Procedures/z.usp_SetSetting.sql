@@ -11,7 +11,8 @@ create or alter procedure z.usp_SetSetting
 (
 	@Name nvarchar(200),
 	@Value nvarchar(max),
-	@Description nvarchar(1000) = null
+	@Description nvarchar(1000) = null,
+	@InsertOnly bit = 0
 )
 as
 begin
@@ -24,9 +25,9 @@ begin
 	using (values (@Name, @Value, @Description)) as s (Name, Value, Description) on t.Name = s.Name
 	when not matched then
 		insert (Name, Value, Description) values (s.Name, s.Value, s.Description)
-	when matched and s.Value is null then
+	when matched and s.Value is null and isnull(@InsertOnly, 0) = 0 then
 		delete
-	when matched and isnull(t.Value, '') <> isnull(s.Value, '') then
+	when matched and isnull(t.Value, '') <> isnull(s.Value, '') and isnull(@InsertOnly, 0) = 0 then
 		update set Value = s.Value, Description = isnull(s.Description, t.Description)
 
 	;
