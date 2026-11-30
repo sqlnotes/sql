@@ -119,3 +119,14 @@ from msdb.dbo.sysjobs j;
 Lists visible SQL Agent jobs with their identity, description, enabled state and detected execution state. `IszServiceJob` identifies jobs using the current database's prefix; filter on it when you want only this database's service jobs. `ServiceName` is the name without that prefix. `IsExecuting` uses the same session-based detection limits described above.
 
 Returned columns are `JobID`, `JobName`, `Description`, `IsActive`, `IsExecuting`, `IszServiceJob` and `ServiceName`.
+
+## z.v_ServiceJobsWithSchedule
+
+[Source](../../modules/1020%20Views/z.v_ServiceJobsWithSchedule.sql)
+
+Lists one row per attached SQL Agent schedule for the current database's service jobs. It returns all columns from `z.v_ServiceJobs` plus `ScheduleID` and the human-readable `ScheduleDescription`. Jobs without schedules are omitted. If the schedule formatter returns no description, the attachment appears with a NULL description.
+
+```sql
+select	JobID, JobName, ScheduleID, ScheduleDescription
+from z.v_ServiceJobsWithSchedule;
+```
