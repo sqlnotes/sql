@@ -1,6 +1,6 @@
 # z.usp_RemoveBlocker
 
-[Object index](readme.md) · [Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_RemoveBlocker.sql)
+[Object index](readme.md) · [Source](../../modules/1070%20Procedures/z.usp_RemoveBlocker.sql)
 
 Requests a background SQL Agent job that terminates user sessions blocking the connection that called it. Use it only for an administrative operation where ending those sessions is intended: their work can be rolled back. The helper returns without waiting for the worker to run or finish, so the calling connection can continue its work while the job watches for blockers.
 

@@ -14,7 +14,7 @@ Only nonreserved children of subsystem roots become separately owned/versioned s
 
 Children run sequentially: 010-Jobs, 010-Partition, 010-Security, 010-Trace, 012-TaskQueue, 020-Backup, 020-Monitoring, then 050-AsyncChannel. A shared numeric prefix groups children with no installation ordering dependency among themselves; the installer still sorts their complete folder names alphabetically. System modules precede children and System post follows them.
 
-The existing `890-SystemBeforePost/1010 Procedures` helpers are installed after the feature children and before System root post. Ordinary child discovery gives `890-SystemBeforePost` and its procedure folder separate deployment identities. Root post invokes general-maintenance job setup on each deployment.
+Root post invokes general-maintenance job setup on each deployment.
 
 ## Baselines and identities
 

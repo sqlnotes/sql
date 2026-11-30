@@ -56,31 +56,31 @@ In preview mode, returns ordered `Ordinal`, `PartName` and `Definition` rows. In
 
 Runs every schema-`z` service-job creator procedure and removes unused managed schedules. Installation calls it on each deployment, including updates.
 
-[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_CreateAllServiceJobs.sql)
+[Source](../../010-Jobs/modules/1070%20Procedures/z.usp_CreateAllServiceJobs.sql)
 
 ```sql
 create or alter procedure z.usp_CreateAllServiceJobs
 ```
 
-Calls [z.usp_ExecuteProcedures](#zusp_executeprocedures) for schema `z` procedures whose names start with `usp_CreateServiceJob_`, then calls `z.usp_RemoveOrphanedSchedule`. The procedure runs in `890-SystemBeforePost` after Jobs and follows `z.usp_ExecuteProcedures` error-continuation, transaction, and permission behavior.
+Calls [z.usp_ExecuteProcedures](#zusp_executeprocedures) for schema `z` procedures whose names start with `usp_CreateServiceJob_`, then calls `z.usp_RemoveOrphanedSchedule`. The procedure is defined in `010-Jobs` and follows `z.usp_ExecuteProcedures` error-continuation, transaction, and permission behavior.
 
 ## z.usp_CreateServiceJob_System
 
 Creates or reconciles Schema Z's recurring hourly general-maintenance job through the Jobs module.
 
-[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_CreateServiceJob_System.sql)
+[Source](../../modules/1070%20Procedures/z.usp_CreateServiceJob_System.sql)
 
 ```sql
 create or alter procedure z.usp_CreateServiceJob_System
 ```
 
-Creates or reconciles the hourly `General Hourly Maintenance` SQL Agent job executing `exec z.usp_GeneralHourlyMaintenance`. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction. The procedure is installed after Jobs, in `890-SystemBeforePost`.
+Creates or reconciles the hourly `General Hourly Maintenance` SQL Agent job executing `exec z.usp_GeneralHourlyMaintenance`. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction.
 
 ## z.usp_DataInitialization_PartitionedTableDataRetention
 
 Supplies default retention policies for the shared bigint and datetime partition schemes. Existing custom policies are preserved when initialization runs again.
 
-[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_DataInitialization_PartitionedTableDataRetention.sql)
+[Source](../../010-Partition/modules/1070%20Procedures/z.usp_DataInitialization_PartitionedTableDataRetention.sql)
 
 ```sql
 create or alter procedure z.usp_DataInitialization_PartitionedTableDataRetention
