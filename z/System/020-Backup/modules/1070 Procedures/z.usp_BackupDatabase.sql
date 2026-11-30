@@ -21,8 +21,7 @@ create or alter procedure z.usp_BackupDatabase
 	@FullBackupIfNeeded bit = 1,
 	@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
 	@RetentionHours int = null,
-	@KeepLatestChain bit = 1,
-	@UseBackupHeader bit = 0
+	@KeepLatestChain bit = 1
 )
 as
 begin
@@ -40,7 +39,8 @@ begin
 			@Stamp nvarchar(27), @FormattedName nvarchar(max),
 			@RunBatchID uniqueidentifier = isnull(try_convert(uniqueidentifier, session_context(N'z.BackupDatabase.BatchID')), newid()),
 			@FailedCount int = 0, @FirstErrorMessage nvarchar(512), @DatabaseCount int = 0,
-			@StepStartTime datetime2(3), @StepEndTime datetime2(3), @StepIsCopyOnly bit, @ErrorNumber int, @ErrorMessage nvarchar(512);
+			@StepStartTime datetime2(3), @StepEndTime datetime2(3), @StepIsCopyOnly bit, @ErrorNumber int, @ErrorMessage nvarchar(512),
+			@BackupStarted bit = 0, @FileExistedBeforeBackup bit = 0, @PartialBackupPath nvarchar(4000);
 
 	-- The primary file identifies the database base; newly added secondary files may have none.
 	declare	@ReadBaseSql nvarchar(max) = N'select @BaseLSN = differential_base_lsn, @BaseGUID = differential_base_guid from sys.database_files where file_id = 1 and type = 0;',
@@ -147,6 +147,7 @@ begin
 		while @@fetch_status = 0
 		begin
 			select	@EffectiveBackupType = @BackupType, @NeedsFull = 0, @BackupFileName = null, @StepStartTime = sysutcdatetime(),
+					@BackupStarted = 0, @FileExistedBeforeBackup = 0,
 					@StepIsCopyOnly = iif(@BackupType = 'DIFF', 0, iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0)),
 					@DatabaseBackupFolder = convert(nvarchar(max), @BackupFolder) + iif(right(@BackupFolder, 1) = @FolderSeparator, N'', @FolderSeparator)
 								+ iif(@CreateServerInstanceFolder = 1, @ServerLabel + @FolderSeparator + @InstanceLabel + @FolderSeparator, N'')
@@ -179,6 +180,7 @@ begin
 				while @EffectiveBackupType is not null
 				begin
 					select	@StepStartTime = sysutcdatetime(), @BackupFileName = null,
+							@BackupStarted = 0, @FileExistedBeforeBackup = 0,
 							@Stamp = convert(nvarchar(27), sysutcdatetime(), 121),
 							@StepIsCopyOnly = iif(@EffectiveBackupType = 'DIFF', 0, iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0)),
 							@BackupPath = @DatabaseBackupFolder + @FolderSeparator + iif(@CreateBackupTypeFolder = 1, @EffectiveBackupType + @FolderSeparator, N'');
@@ -238,7 +240,11 @@ begin
 					select	@EffectiveOptions += coalesce(@OptionSeparator + @OtherBackupOptions, N'');
 					select	@SQL += @EffectiveOptions;
 
+					if @IsUrl = 0 and @BackupFileName is not null and len(@BackupFileName) <= 4000
+						select	@FileExistedBeforeBackup = iif(exists (select 1 from sys.dm_os_file_exists(@BackupFileName) where file_exists = 1), 1, 0);
+					select	@BackupStarted = 1;
 					exec(@SQL);
+					select	@BackupStarted = 0;
 
 					select	@StepEndTime = sysutcdatetime();
 					insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, BackupFile, StartTime, EndTime, DurationMs, Status)
@@ -276,8 +282,7 @@ begin
 							@BackupFolder = @DatabaseBackupFolder,
 							@RetentionHours = @RetentionHours,
 							@BackupType = @BackupType,
-							@KeepLatestChain = @KeepLatestChain,
-							@UseBackupHeader = @UseBackupHeader;
+							@KeepLatestChain = @KeepLatestChain;
 					end try
 					begin catch
 					end catch;
@@ -289,6 +294,16 @@ begin
 				insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, BackupFile, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
 					values (@RunBatchID, 'Backup', @DatabaseName, @EffectiveBackupType, @StepIsCopyOnly, left(@BackupFileName, 1024), @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), 'Failed', @ErrorNumber, @ErrorMessage);
 				print N'Backup failed for ' + quotename(@DatabaseName) + N': ' + isnull(@ErrorMessage, N'');
+				if @BackupStarted = 1 and @IsUrl = 0 and @FileExistedBeforeBackup = 0 and @BackupFileName is not null and len(@BackupFileName) <= 4000
+				begin
+					begin try
+						select	@PartialBackupPath = @BackupFileName;
+						if exists (select 1 from sys.dm_os_file_exists(@PartialBackupPath) where file_exists = 1)
+							exec master.sys.xp_delete_files @PartialBackupPath;
+					end try
+					begin catch
+					end catch;
+				end
 			end catch;
 
 			fetch next from cCommands into @DatabaseName, @StandardizedDatabaseName, @IsReadOnly;
@@ -347,7 +362,6 @@ begin
 				+ N', @CreateBackupTypeFolder = ' + convert(nvarchar(4), @CreateBackupTypeFolder)
 				+ N', @RetentionHours = ' + isnull(convert(nvarchar(11), @RetentionHours), N'null')
 				+ N', @KeepLatestChain = ' + isnull(convert(nvarchar(4), @KeepLatestChain), N'null')
-				+ N', @UseBackupHeader = ' + isnull(convert(nvarchar(4), @UseBackupHeader), N'null')
 				+ N', @Threads = 1;';
 
 		select	@OriginalContextInfo = isnull(context_info(), 0x);

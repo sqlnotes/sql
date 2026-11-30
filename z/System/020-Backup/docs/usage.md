@@ -59,7 +59,7 @@ exec z.usp_CleanupDatabaseBackups
 	@KeepLatestChain = 1;
 ```
 
-On either procedure, use `@UseBackupHeader = 1` when backup filenames do not follow the standard convention, or set `@KeepLatestChain = 0` for age-based deletion without chain protection. URL retention belongs to storage lifecycle policies or separate provider tooling. See the [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) for file and chain selection. Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions, including automatic `COPY_ONLY` for read-only databases. SQL Server ignores `COPY_ONLY` for `DIFF` backups.
+Set `@KeepLatestChain = 0` for age-based deletion without chain protection. Standard backup filenames enable fast pre-filtering, while custom filenames within the folder are inspected automatically via native backup headers. URL retention belongs to storage lifecycle policies or separate provider tooling. See the [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) for file and chain selection. Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions, including automatic `COPY_ONLY` for read-only databases. SQL Server ignores `COPY_ONLY` for `DIFF` backups.
 
 ## Restore a full backup, differential and logs
 
