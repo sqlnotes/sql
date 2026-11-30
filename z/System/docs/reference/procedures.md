@@ -54,7 +54,7 @@ In preview mode, returns ordered `Ordinal`, `PartName` and `Definition` rows. In
 
 ## z.usp_CreateAllServiceJobs
 
-Sets up Schema Z's recurring general-maintenance job and removes unused managed schedules. Installation calls it on each deployment, including updates.
+Runs every schema-`z` service-job creator procedure and removes unused managed schedules. Installation calls it on each deployment, including updates.
 
 [Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_CreateAllServiceJobs.sql)
 
@@ -62,7 +62,19 @@ Sets up Schema Z's recurring general-maintenance job and removes unused managed 
 create or alter procedure z.usp_CreateAllServiceJobs
 ```
 
-Creates or reconciles the hourly `General DailyMaintenance` job through the Jobs module. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction. The procedure is installed after Jobs, in `890-SystemBeforePost`.
+Calls [z.usp_ExecuteProcedures](#zusp_executeprocedures) for schema `z` procedures whose names start with `usp_CreateServiceJob_`, then calls `z.usp_RemoveOrphanedSchedule`. The procedure runs in `890-SystemBeforePost` after Jobs and follows `z.usp_ExecuteProcedures` error-continuation, transaction, and permission behavior.
+
+## z.usp_CreateServiceJob_System
+
+Creates or reconciles Schema Z's recurring hourly general-maintenance job through the Jobs module.
+
+[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_CreateServiceJob_System.sql)
+
+```sql
+create or alter procedure z.usp_CreateServiceJob_System
+```
+
+Creates or reconciles the hourly `General Hourly Maintenance` SQL Agent job executing `exec z.usp_GeneralHourlyMaintenance`. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction. The procedure is installed after Jobs, in `890-SystemBeforePost`.
 
 ## z.usp_DataInitialization_PartitionedTableDataRetention
 
@@ -74,7 +86,7 @@ Supplies default retention policies for the shared bigint and datetime partition
 create or alter procedure z.usp_DataInitialization_PartitionedTableDataRetention
 ```
 
-Missing policies use monthly boundaries, three future periods, filegroup `Default`, six retained intervals and no archive step. The caller needs write access to the Partition policy table. The procedure has no parameters or result set and opens no explicit transaction.
+Missing policies use monthly boundaries, three future periods, filegroup `Default`, two retained intervals and no archive step. The caller needs write access to the Partition policy table. The procedure has no parameters or result set and opens no explicit transaction.
 
 ## z.usp_DataInitializationHelper
 
@@ -211,14 +223,26 @@ Preview returns `ObjectName`, `NewName` and `ObjectType` without renaming anythi
 
 `@IgnoreError = 0` stops at the first failed rename; 1 prints that error and continues. Validation errors always stop the call. Renames are not wrapped in a transaction, so earlier changes can remain after a later failure. The procedure uses `xact_abort off` and does not roll back caller work. Metadata visibility and ALTER permissions determine what it can process. See [usage and migration examples](../usage.md#preview-and-enforce-naming-conventions).
 
-## z.usp_GeneralDailyMaintenance
+## z.usp_GeneralHourlyMaintenance
 
-Runs routine partition retention and enables out-of-row storage for large-value columns. The general-maintenance Agent job calls this procedure.
+Runs all schema-`z` hourly general-maintenance procedures sequentially through the shared executor. The `General Hourly Maintenance` Agent job calls this procedure.
 
-[Source](../../modules/1070%20Procedures/z.usp_GeneralDailyMaintenance.sql)
+[Source](../../modules/1070%20Procedures/z.usp_GeneralHourlyMaintenance.sql)
 
 ```sql
-create or alter procedure z.usp_GeneralDailyMaintenance
+create or alter procedure z.usp_GeneralHourlyMaintenance
+```
+
+Runs procedures in schema `z` whose names start with `usp_GeneralHourlyMaintenance` through [z.usp_ExecuteProcedures](#zusp_executeprocedures), excluding `usp_GeneralHourlyMaintenance` itself, in name order. Each maintenance procedure manages its own transactions; caught errors are collected and printed after the scan while remaining procedures continue. Call from a session without an enclosing transaction.
+
+## z.usp_GeneralHourlyMaintenance_System
+
+Runs routine partition retention and enables out-of-row storage for large-value columns. `z.usp_GeneralHourlyMaintenance` invokes this procedure as part of hourly maintenance.
+
+[Source](../../modules/1070%20Procedures/z.usp_GeneralHourlyMaintenance_System.sql)
+
+```sql
+create or alter procedure z.usp_GeneralHourlyMaintenance_System
 ```
 
 Retention follows the configured Partition policies and can remove data. The table-option update applies to eligible tables throughout the current database. These operations are not wrapped in one transaction and return no result set.
