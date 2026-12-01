@@ -316,40 +316,16 @@ begin
 		if z.fn_IsSQLAgentRunning() <> 1
 			throw 50000, 'SQL Server Agent is not running or is not visible to this caller.', 1;
 
-		declare	@EffectiveThreads int = iif(@Threads < @DatabaseCount, @Threads, @DatabaseCount),
-				@RunIDHex varchar(32) = lower(replace(convert(varchar(36), @RunBatchID), '-', '')),
-				@MinHistoryID bigint = datediff_big(second, '19000101', dateadd(second, -10, getutcdate())) * 268435456,
-				@ExecutorName nvarchar(128), @WorkerPrefix nvarchar(128), @WorkerName nvarchar(128),
-				@JobNamePrefix nvarchar(128), @JobServiceName nvarchar(255), @Command nvarchar(max),
-				@OriginalContextInfo varbinary(128), @ParentContextInfo varbinary(128), @ParentContextHexLiteral nvarchar(260),
-				@HasContextInfo bit = 0, @BackupArguments nvarchar(max), @ExecutorDDL nvarchar(max), @WorkerDDL nvarchar(max),
-				@CleanupSql nvarchar(max), @LeftoverWorkerCount int = 0, @AnyWorkerStarted bit = 0,
-				@DatabaseID int, @CreateDate datetime, @WorkerOrdinal int = 0,
+		select	@RunBatchID = newid();
+
+		declare	@MinHistoryID bigint = datediff_big(second, '19000101', dateadd(second, -10, getutcdate())) * 268435456,
+				@ActionID uniqueidentifier, @TaskPrefix sysname, @TaskName nvarchar(128),
+				@BackupArguments nvarchar(max), @TaskDDL nvarchar(max),
+				@DatabaseID int, @CreateDate datetime, @TaskOrdinal int = 0,
 				@DatabaseLiteral nvarchar(max), @DatabaseSelectorLiteral nvarchar(max), @IdentityPredicate nvarchar(max),
 				@BackupTypeLiteral nvarchar(60) = N'''' + replace(@BackupType, N'''', N'''''') + N'''',
 				@BatchIDLiteral nvarchar(40) = N'''' + convert(nvarchar(36), @RunBatchID) + N'''',
-				@IsCopyOnlyLiteral nvarchar(1), @ThreadNumber int = 1, @JobID uniqueidentifier,
-				@Started bit, @StartAttempts tinyint, @NextStartAttemptAtUTC datetime2(7), @RemoveReturnCode int,
-				@IdleChecks int = 0, @StuckJobCount int = 0;
-
-		declare @Jobs table
-		(
-			ThreadNumber int primary key,
-			JobID uniqueidentifier not null,
-			ServiceName nvarchar(255) not null,
-			StartAttempts tinyint not null default (0),
-			NextStartAttemptAtUTC datetime2(7) not null,
-			Started bit not null default (0)
-		);
-
-		select	@ExecutorName = N'usp_BackupDatabaseExecutor_' + convert(nvarchar(32), @RunIDHex),
-				@WorkerPrefix = N'usp_BackupDatabaseWorker_' + convert(nvarchar(32), @RunIDHex) + N'_',
-				@JobNamePrefix = N'BackupDatabase_' + convert(nvarchar(32), @RunIDHex) + N'_',
-				@ParentContextInfo = convert(varbinary(128), 'z.BackupDatabase:' + @RunIDHex);
-		select	@ParentContextHexLiteral = convert(nvarchar(260), @ParentContextInfo, 1);
-
-		if len(N'z_' + quotename(db_name(), '(') + N'_' + @JobNamePrefix + convert(nvarchar(10), @EffectiveThreads)) > 128
-			throw 50000, 'The current database name is too long for unique backup worker job names.', 1;
+				@IsCopyOnlyLiteral nvarchar(1);
 
 		select	@BackupArguments = convert(nvarchar(max), N', @BackupType = N''') + replace(@BackupType, N'''', N'''''') + N''''
 				+ N', @BackupFolder = N''' + replace(convert(nvarchar(max), @BackupFolder), N'''', N'''''') + N''''
@@ -364,304 +340,129 @@ begin
 				+ N', @KeepLatestChain = ' + isnull(convert(nvarchar(4), @KeepLatestChain), N'null')
 				+ N', @Threads = 1;';
 
-		select	@OriginalContextInfo = isnull(context_info(), 0x);
-		set context_info @ParentContextInfo;
-		select	@HasContextInfo = 1;
+		exec z.usp_WorkerPoolGetNames
+			@ActionID = @ActionID output,
+			@TaskProcedurePrefix = @TaskPrefix output;
 
 		begin try
-			select	@ExecutorDDL = N'create procedure [z].' + quotename(@ExecutorName) + N'
-as
-begin
-	set nocount, xact_abort on;
-	exec z.usp_ExecuteProcedures
-		@SchemaNames = N''z'',
-		@ProcedureNames = N''usp!_BackupDatabaseWorker!_' + convert(nvarchar(32), @RunIDHex) + N'!_%'';
-end;';
-			exec(@ExecutorDDL);
-
-			declare cWorkers cursor local fast_forward for
+			declare cTasks cursor local fast_forward for
 				select	d.database_id, l.DatabaseName, d.create_date, l.IsReadOnly
 				from @DatabaseList l
 					inner join sys.databases d on d.name collate database_default = l.DatabaseName
 				order by l.DataSizeMB desc, l.DatabaseName asc;
-			open cWorkers;
-			fetch next from cWorkers into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
+			open cTasks;
+			fetch next from cTasks into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
 			while @@fetch_status = 0
 			begin
-				select	@WorkerOrdinal += 1;
-				select	@WorkerName = @WorkerPrefix + right(N'00000' + convert(nvarchar(10), @WorkerOrdinal), 5),
+				select	@TaskOrdinal += 1;
+				select	@TaskName = @TaskPrefix + right(N'00000' + convert(nvarchar(10), @TaskOrdinal), 5),
 						@DatabaseLiteral = N'N''' + replace(@DatabaseName, N'''', N'''''') + N'''',
 						@DatabaseSelectorLiteral = N'N''["' + replace(string_escape(@DatabaseName, 'json'), N'''', N'''''') + N'"]''',
 						@IsCopyOnlyLiteral = iif(@BackupType = 'DIFF', N'0', iif(@CopyOnly = 1 or @IsReadOnly = 1, N'1', N'0'));
 				select	@IdentityPredicate = convert(nvarchar(max), N'database_id = ') + convert(nvarchar(11), @DatabaseID)
 						+ N' and name = ' + @DatabaseLiteral + N' and create_date = convert(datetime, N'''
 						+ convert(nvarchar(23), @CreateDate, 121) + N''', 121) and state = 0';
-				select	@WorkerDDL = N'create procedure [z].' + quotename(@WorkerName) + N'
+				select	@TaskDDL = N'create procedure [z].' + quotename(@TaskName) + N'
 as
 begin
 	set nocount, xact_abort on;
-	if exists (
-		select	1
-		from sys.dm_exec_requests r
-		where r.context_info = ' + @ParentContextHexLiteral + N'
-	)
-	begin
-		declare	@StepStartTime datetime2(3) = sysutcdatetime(), @StepEndTime datetime2(3),
-				@ErrorNumber int, @ErrorMessage nvarchar(512);
+	declare	@StepStartTime datetime2(3) = sysutcdatetime(), @StepEndTime datetime2(3),
+			@ErrorNumber int, @ErrorMessage nvarchar(512);
+	begin try
+		exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = ' + @BatchIDLiteral + N';
+		if not exists (select 1 from sys.databases where ' + @IdentityPredicate + N')
+			throw 50000, ''The selected database is no longer the same online database.'', 1;
+		exec z.usp_BackupDatabase @Databases = ' + @DatabaseSelectorLiteral + @BackupArguments + N'
+	end try
+	begin catch
+		if @@trancount > 0
+			rollback;
+		select	@StepEndTime = sysutcdatetime(), @ErrorNumber = error_number(), @ErrorMessage = left(error_message(), 512);
 		begin try
-			exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = ' + @BatchIDLiteral + N';
-			if not exists (select 1 from sys.databases where ' + @IdentityPredicate + N')
-				throw 50000, ''The selected database is no longer the same online database.'', 1;
-			exec z.usp_BackupDatabase @Databases = ' + @DatabaseSelectorLiteral + @BackupArguments + N'
-		end try
-		begin catch
-			if @@trancount > 0
-				rollback;
-			select	@StepEndTime = sysutcdatetime(), @ErrorNumber = error_number(), @ErrorMessage = left(error_message(), 512);
-			begin try
-				if not exists (
-					select	1
-					from z.BackupRestoreHistory
-					where HistoryID >= ' + convert(nvarchar(21), @MinHistoryID) + N'
-						and BatchID = ' + @BatchIDLiteral + N'
-						and DatabaseName = ' + @DatabaseLiteral + N'
-						and Status = ''Failed''
-				)
-					insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
-						values (' + @BatchIDLiteral + N', ''Backup'', ' + @DatabaseLiteral + N', ' + @BackupTypeLiteral + N', ' + @IsCopyOnlyLiteral + N', @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), ''Failed'', @ErrorNumber, @ErrorMessage);
-			end try
-			begin catch
-			end catch;
-		end catch;
-		begin try
-			exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = null;
+			if not exists (
+				select	1
+				from z.BackupRestoreHistory
+				where HistoryID >= ' + convert(nvarchar(21), @MinHistoryID) + N'
+					and BatchID = ' + @BatchIDLiteral + N'
+					and DatabaseName = ' + @DatabaseLiteral + N'
+					and Status = ''Failed''
+			)
+				insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
+					values (' + @BatchIDLiteral + N', ''Backup'', ' + @DatabaseLiteral + N', ' + @BackupTypeLiteral + N', ' + @IsCopyOnlyLiteral + N', @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), ''Failed'', @ErrorNumber, @ErrorMessage);
 		end try
 		begin catch
 		end catch;
-	end;
-	drop procedure if exists [z].' + quotename(@WorkerName) + N';
+	end catch;
+	begin try
+		exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = null;
+	end try
+	begin catch
+	end catch;
+	drop procedure if exists [z].' + quotename(@TaskName) + N';
 end;';
-				exec(@WorkerDDL);
-				fetch next from cWorkers into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
+				exec(@TaskDDL);
+				fetch next from cTasks into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
 			end;
-			close cWorkers;
-			deallocate cWorkers;
+			close cTasks;
+			deallocate cTasks;
 
-			select	@Command = N'exec [z].' + quotename(@ExecutorName) + N';';
-			while @ThreadNumber <= @EffectiveThreads
-			begin
-				select	@JobServiceName = @JobNamePrefix + convert(nvarchar(10), @ThreadNumber),
-						@JobID = null;
-				exec z.usp_CreateServiceJob
-					@Name = @JobServiceName,
-					@Command = @Command,
-					@Description = N'Temporary multi-threaded backup worker job.',
-					@DeleteAfterExecution = 3,
-					@CreateSchedule = 0,
-					@JobID = @JobID output;
-				insert into @Jobs (ThreadNumber, JobID, ServiceName, StartAttempts, NextStartAttemptAtUTC)
-					values (@ThreadNumber, @JobID, @JobServiceName, 0, sysutcdatetime());
-				select	@ThreadNumber += 1;
-			end;
-
-			waitfor delay '00:00:00.005';
-
-			select	@ThreadNumber = 0;
-			while exists (select 1 from @Jobs)
-			begin
-				select	top (1)
-						@ThreadNumber = ThreadNumber,
-						@JobID = JobID,
-						@JobServiceName = ServiceName,
-						@Started = Started,
-						@StartAttempts = StartAttempts,
-						@NextStartAttemptAtUTC = NextStartAttemptAtUTC
-				from @Jobs
-				where ThreadNumber > @ThreadNumber
-				order by ThreadNumber;
-				if @@rowcount = 0
-				begin
-					if exists (select 1 from @Jobs)
-						and not exists (select 1 from @Jobs where Started = 0)
-						and not exists (select 1 from @Jobs where z.fn_IsSQLJobRunning(JobID) = 1)
-					begin
-						select	@IdleChecks += 1;
-						if @IdleChecks >= 5
-						begin
-							select	@StuckJobCount = count(*)
-							from @Jobs;
-
-							declare cStuckJobs cursor local static read_only for
-							select	JobID
-							from @Jobs;
-							open cStuckJobs;
-							while 1 = 1
-							begin
-								fetch next from cStuckJobs into @JobID;
-								if @@fetch_status <> 0
-									break;
-								begin try
-									exec msdb.dbo.sp_delete_job @job_id = @JobID, @delete_unused_schedule = 1, @delete_history = 1;
-								end try
-								begin catch
-								end catch;
-							end;
-							close cStuckJobs;
-							deallocate cStuckJobs;
-
-							delete @Jobs;
-							break;
-						end;
-					end;
-					else
-						select	@IdleChecks = 0;
-
-					select	@ThreadNumber = 0;
-					waitfor delay '00:00:01';
-					continue;
-				end;
-				if not exists (select 1 from msdb.dbo.sysjobs where job_id = @JobID)
-				begin
-					select	@AnyWorkerStarted = 1;
-					delete @Jobs where ThreadNumber = @ThreadNumber;
-					continue;
-				end;
-				if @Started = 1
-					continue;
-				if z.fn_IsSQLJobRunning(@JobID) = 1
-				begin
-					update @Jobs
-						set Started = 1, @AnyWorkerStarted = 1
-					where ThreadNumber = @ThreadNumber;
-					continue;
-				end;
-				if @NextStartAttemptAtUTC > sysutcdatetime()
-					continue;
-				begin try
-					if @StartAttempts < 3
-					begin
-						select	@StartAttempts += 1;
-						exec msdb.dbo.sp_start_job @job_id = @JobID;
-					end
-					else
-					begin
-						exec @RemoveReturnCode = msdb.dbo.sp_delete_job @job_id = @JobID,
-							@delete_unused_schedule = 1, @delete_history = 1;
-						if @RemoveReturnCode = 0 or not exists (select 1 from msdb.dbo.sysjobs where job_id = @JobID)
-							delete @Jobs where ThreadNumber = @ThreadNumber;
-						continue;
-					end;
-				end try
-				begin catch
-					if @@trancount > 0
-						rollback;
-					if not exists (select 1 from msdb.dbo.sysjobs where job_id = @JobID)
-					begin
-						select	@AnyWorkerStarted = 1;
-						delete @Jobs where ThreadNumber = @ThreadNumber;
-						continue;
-					end;
-				end catch;
-				update @Jobs
-					set StartAttempts = @StartAttempts,
-						NextStartAttemptAtUTC = dateadd(second, 10, sysutcdatetime())
-				where ThreadNumber = @ThreadNumber;
-			end;
+			exec z.usp_WorkerPoolStart
+				@ActionID = @ActionID,
+				@WorkerCount = @Threads;
 		end try
 		begin catch
 			if @@trancount > 0
 				rollback;
-			if @HasContextInfo = 1
-			begin
-				set context_info @OriginalContextInfo;
-				select	@HasContextInfo = 0;
-			end;
+			set context_info 0x;
 			begin try
-				if not exists (select 1 from @Jobs where z.fn_IsSQLJobRunning(JobID) = 1)
-				begin
-					declare cCleanupJobs cursor local static read_only for
-						select	JobID
-						from @Jobs;
-					open cCleanupJobs;
-					fetch next from cCleanupJobs into @JobID;
-					while @@fetch_status = 0
-					begin
-						begin try
-							if exists (select 1 from msdb.dbo.sysjobs where job_id = @JobID) and z.fn_IsSQLJobRunning(@JobID) = 0
-								exec msdb.dbo.sp_delete_job @job_id = @JobID, @delete_unused_schedule = 1, @delete_history = 1;
-						end try
-						begin catch
-						end catch;
-						fetch next from cCleanupJobs into @JobID;
-					end;
-					close cCleanupJobs;
-					deallocate cCleanupJobs;
-
-					select	@CleanupSql = string_agg(convert(nvarchar(max), N'drop procedure if exists [z].' + quotename(p.name) + N';'), N' ')
-					from sys.procedures p
-					where p.schema_id = schema_id('z')
-						and (
-							left(p.name, len(@WorkerPrefix)) = @WorkerPrefix collate database_default
-							or p.name = @ExecutorName collate database_default
-						);
-					if @CleanupSql is not null
-						exec(@CleanupSql);
-				end;
+				exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
 			end try
 			begin catch
+				if @@trancount > 0
+					rollback;
 			end catch;
 			throw;
 		end catch;
 
-		if @HasContextInfo = 1
-		begin
-			set context_info @OriginalContextInfo;
-			select	@HasContextInfo = 0;
-		end;
-
-		select	@LeftoverWorkerCount = count(*),
-				@CleanupSql = string_agg(convert(nvarchar(max), N'drop procedure if exists [z].' + quotename(p.name) + N';'), N' ')
-		from sys.procedures p
-		where p.schema_id = schema_id('z')
-			and left(p.name, len(@WorkerPrefix)) = @WorkerPrefix collate database_default;
-
-		select	@CleanupSql = concat(
-					@CleanupSql,
-					iif(@CleanupSql is null, N'', N' '),
-					N'drop procedure if exists [z].', quotename(@ExecutorName), N';'
-				);
-		exec(@CleanupSql);
-
-		if @AnyWorkerStarted = 0
-			throw 50000, 'No SQL Server Agent worker jobs started for multi-threaded backup.', 1;
-
-		if @StuckJobCount > 0
-		begin
-			select	@ErrorMessage = concat(
-						N'Multi-threaded backup stopped waiting for ', @StuckJobCount,
-						N' SQL Server Agent worker job(s) that were no longer running but were not removed; ',
-						@LeftoverWorkerCount, N' backup worker procedure(s) did not complete.'
-					);
-			throw 50000, @ErrorMessage, 1;
-		end;
-
-		;with FailedDatabases as
+		;with BatchHistory as
 		(
-			select	DatabaseName,
-					isnull(ErrorMessage, N'Backup failed.') ErrorMessage,
-					row_number() over (order by HistoryID asc) RowNum
+			select	HistoryID, DatabaseName, BackupType, Status, ErrorMessage
 			from z.BackupRestoreHistory
 			where HistoryID >= @MinHistoryID
 				and BatchID = @RunBatchID
-				and Status = 'Failed'
+				and Operation = 'Backup'
+		),
+		DatabaseOutcomes as
+		(
+			select	l.DatabaseName,
+					isnull(f.ErrorMessage, N'Backup worker task did not complete.') ErrorMessage,
+					isnull(f.HistoryID, 9223372036854775807) SortKey
+			from @DatabaseList l
+				outer apply (
+					select	top (1) h.HistoryID, isnull(h.ErrorMessage, N'Backup failed.') ErrorMessage
+					from BatchHistory h
+					where h.DatabaseName collate database_default = l.DatabaseName
+						and h.Status = 'Failed'
+					order by h.HistoryID asc
+				) f
+			where f.HistoryID is not null
+				or not exists (
+					select	1
+					from BatchHistory h
+					where h.DatabaseName collate database_default = l.DatabaseName
+						and h.Status = 'Succeeded'
+						and (@BackupType <> 'LOG' or h.BackupType = 'LOG')
+				)
+		),
+		OrderedFailures as
+		(
+			select	DatabaseName, ErrorMessage,
+					row_number() over (order by SortKey asc, DatabaseName asc) RowNum
+			from DatabaseOutcomes
 		)
-		select	@FailedCount = count(distinct DatabaseName),
+		select	@FailedCount = count(*),
 				@FirstErrorMessage = max(case when RowNum = 1 then DatabaseName + N': ' + left(ErrorMessage, 440) end)
-		from FailedDatabases;
-
-		if @FailedCount = 0 and @LeftoverWorkerCount > 0
-			select	@FailedCount = @LeftoverWorkerCount,
-					@FirstErrorMessage = N'One or more backup worker procedures did not complete.';
+		from OrderedFailures;
 	end;
 
 	if @FailedCount > 0
