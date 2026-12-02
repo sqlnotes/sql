@@ -2,22 +2,25 @@
 
 [Subsystem](readme.md) | [Object reference](reference/readme.md)
 
-Run these calls from the database containing Schema Z. Start with a sequential backup when you want one database backed up at a time; use the parallel example below when several should run concurrently. Each call takes new backups of its selected list.
+Run these calls from the database containing Schema Z. Both `z.usp_BackupDatabase` and `z.usp_RestoreDatabase` (with `@ShowPlan = 0`) execute without returning result sets, log every step and failure to [z.BackupRestoreHistory](reference/backup-restore-history.md#zbackuprestorehistory), and raise an error if any failure is recorded for that run.
+
+## Back up databases
+
+Start with a sequential backup (`@Threads = 1`, default) when backing up one database at a time; use `@Threads > 1` for concurrent SQL Server Agent workers.
 
 ```sql
 exec z.usp_BackupDatabase
 	@Databases = N'Application,Reporting',
 	@BackupFolder = N'D:/Backup',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupType = N'FULL';
 ```
 
-To back up a database named `Region,West`, pass `@Databases = N'["Region,West"]'`.
-For a copy-only full or log backup, set `@CopyOnly = 1`.
+- Pass a JSON string array such as `@Databases = N'["Region,West"]'` for database names containing commas.
+- Pass `@CopyOnly = 1` for copy-only full or log backups.
+- Pass `@CreateServerInstanceFolder = 0, @CreateBackupTypeFolder = 0` to write directly to `<BackupFolder>\<Database>\` (for example, log shipping).
+- Windows accepts slash-separated paths; Linux uses mounted filesystem paths such as `/mnt/backup`. Server and instance path segments come from `@@servername`.
 
-ServerName controls the destination prefix only. Omit it or pass NULL to use @@servername. It does not connect to another server. Windows accepts slash-separated inputs through normalization; use a mounted filesystem path such as `/mnt/backup` on Linux.
-
-With credentials already configured, use a storage URL base:
+With credentials already configured, use a storage URL base (Azure HTTPS or S3 on SQL Server 2022+):
 
 ```sql
 exec z.usp_BackupDatabase
@@ -27,116 +30,83 @@ exec z.usp_BackupDatabase
 
 exec z.usp_BackupDatabase
 	@Databases = N'Application',
-	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups',
-	@BackupType = N'FULL',
-	@ServerName = N'ProductionLabel';
+	@BackupFolder = N's3://mybucket.s3.us-west-2.amazonaws.com/backups/Production',
+	@BackupType = N'FULL';
 ```
 
-The procedure appends server/instance/database/type/timestamped-filename prefixes to these bases. S3 requires SQL Server 2022 or later. URLs use `/` on both operating systems and never create directories or delete old objects. See [destination requirements](reference/z.usp_BackupDatabase.md).
-
-Default filenames include all three components separated by `$`, including
-MSSQLSERVER for a default instance. Override BackupFileNameFormat to omit a
-component, for example:
+Override `@BackupFileNameFormat` to customize filename components:
 
 ```sql
-exec z.usp_BackupDatabase @Databases = N'Application',
-    @BackupFileNameFormat = N'{ServerName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
+exec z.usp_BackupDatabase
+	@Databases = N'Application',
+	@BackupFileNameFormat = N'{ServerName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
 ```
 
-Schedule filesystem retention independently:
+Pass `@RetentionHours` on `z.usp_BackupDatabase` to delete expired filesystem backups of that `@BackupType` automatically while protecting the latest recovery chain (`@KeepLatestChain = 1`), or run [z.usp_CleanupDatabaseBackups](reference/z.usp_CleanupDatabaseBackups.md) directly:
 
 ```sql
+-- Automatic per-type retention during backup:
+exec z.usp_BackupDatabase
+	@Databases = N'Application',
+	@BackupType = N'Log',
+	@BackupFolder = N'D:\Backup',
+	@RetentionHours = 48;
+
+-- Standalone cleanup across a database folder or entire backup share:
 exec z.usp_CleanupDatabaseBackups
-	@DatabaseName = N'Application',
-	@DatabaseBackupFolder = N'D:\Backup\ProductionLabel\MSSQLSERVER\Application',
+	@BackupFolder = N'D:\Backup',
 	@RetentionHours = 48,
-	@ShowPlan = 1;
+	@BackupType = 'LOG',
+	@KeepLatestChain = 1;
 ```
 
-Use `@UseBackupHeader = 1` on the cleanup procedure for header-based cleanup. URL retention belongs to storage lifecycle policies or separate provider tooling. Inspect [cleanup rules](reference/z.usp_CleanupDatabaseBackups.md) before deletion. Read-only FULL and LOG backups automatically use COPY_ONLY. SQL Server ignores that option for DIFF backups.
+Copy-only `FULL` and `LOG` backups use `.copyonly.bak` and `.copyonly.trn` extensions (including automatic `COPY_ONLY` for read-only databases). URL retention belongs to storage lifecycle policies.
 
-## Restore a full backup, differential and logs
+## Parallel backups
 
-Preview initialization from a full backup and continuation to the latest compatible
-endpoint, preferring logs when they are sufficient:
+Pass `@Threads > 1` on `z.usp_BackupDatabase` to back up multiple databases concurrently through temporary SQL Server Agent worker jobs (`@Threads = 1` or single-database selections run inline):
+
+```sql
+exec z.usp_BackupDatabase
+	@Databases = N'UserDatabases',
+	@BackupType = N'Full',
+	@BackupFolder = N'D:\Backups',
+	@Threads = 3;
+```
+
+Tasks are queued largest-first via [worker pools](../../010-Jobs/docs/architecture.md#worker-pools), share one `BatchID` in `z.BackupRestoreHistory`, and raise summary error `50000` if any database failed or did not complete. See [z.usp_BackupDatabase reference](reference/z.usp_BackupDatabase.md).
+
+## Restore databases
+
+Start with `@ShowPlan = 1` to preview the selected chain, file destinations, and per-source outcomes without modifying databases or writing history:
 
 ```sql
 exec z.usp_RestoreDatabase
-	@BackupPath = N'D:\Backups\ProductionLabel\MSSQLSERVER\Application',
+	@BackupPath = N'D:\Backup\SQL1\MSSQLSERVER\Application',
 	@TargetDatabaseName = N'Application_Test',
 	@DataFolder = N'E:\Data',
 	@LogFolder = N'F:\Log',
 	@ShowPlan = 1;
 ```
 
-Set ShowPlan = 0 to execute the selected sequence. The default leaves the database
-in NORECOVERY. A missing explicit target requires exactly one usable full-backed
-source family: several fulls of one database count once, and unrelated standalone
-logs/differentials do not add initialization candidates. Two full-backed families
-are ambiguous even when one source name matches the requested target.
-An existing compatible RESTORING/STANDBY target selects its native family and
-receives pending backups, ignoring unrelated sources. Explicit replacement of
-other existing destinations requires ReplaceExisting = 1, the default.
+Set `@ShowPlan = 0` (default) to execute silently and log each step and failure to `z.BackupRestoreHistory`:
 
-Omit TargetDatabaseName to process each user database under its source name.
-Missing databases with a usable full are initialized; sources without a full are
-deferred. Existing ONLINE/unavailable databases are skipped in automatic mode,
-including when ReplaceExisting = 1. System databases are excluded. Mixed folders
-and files containing appended backup sets use the same selection rules; remote
-URLs still identify one object. Recognized filenames group and order discovery;
-headers are read backward only as needed. Nonconforming files are inspected next.
-Every target plan is completed before the first restore executes.
+- **Explicit `@TargetDatabaseName`**: Initializes a missing target from the unique full-backed source (allowing rename) or the unique name-matched source in a multi-database folder, continues a matching `RESTORING`/`STANDBY` target (ignoring newer fulls), or replaces another existing state when `@ReplaceExisting = 1` (default).
+- **Automatic mode (`@TargetDatabaseName IS NULL`)**: Processes each eligible user database under its source name (optionally filtered with `@Databases` and `@ExcludedDatabases`), initializing missing targets, continuing `RESTORING`/`STANDBY` targets, deferring sources without a full, and skipping `ONLINE`, unavailable, system, and replication distribution databases.
+- **Fast folder discovery and planning**: Recognized filenames pre-skip system/distribution, excluded, and automatic `ONLINE` databases before opening headers; explicit-target scans prioritize matching database groups; `RESTORE LABELONLY` runs once per selected file; and multi-log chains probe the final log's `FILELISTONLY` first to skip intermediate file-list reads when the file layout is unchanged.
+- **Recovery and connections**: Defaults to `@RecoveryType = 'NORECOVERY'` and `@DropConnections = 1` (`SINGLE_USER WITH ROLLBACK IMMEDIATE` on existing `ONLINE` targets with pending commands). Choose `'RECOVERY'` to bring targets online or `'STANDBY'` for read access between restores.
+- **File destinations**: Explicit `@DataFolder` / `@LogFolder` win independently; unspecified folders follow `@UseDefaultFolder = 1` (instance defaults) or `0` (backup original directories). During continuation, existing files stay in place and folder options apply only to newly introduced files.
+- **Single-object URLs**: HTTP(S) and S3 `@BackupPath` values identify one backup object (no remote folder discovery) using preconfigured SQL Server credentials.
+- **Extra options**: `@OtherRestoreOptions` defaults to `N'stats = 10'`; pass `null` to omit extras. Procedure-managed clauses are stripped automatically.
 
-Log-only planning has priority when it reaches the latest eligible endpoint.
-Otherwise a compatible differential can bridge a gap or advance farther, but it
-requires its matching full base and cannot follow restored logs. An unbridgeable
-gap fails that database's planning without executing a partial chain. Independent
-databases continue, and outcomes retain individual failures.
-Use RecoveryType = 'RECOVERY' to bring the result online, or 'STANDBY' for read
-access between restores. Recurring shipping requires NORECOVERY or STANDBY.
-A null StandbyFolder places the standardized target name with extension .standby
-beside the primary data file.
-See the [restore reference](reference/z.usp_RestoreDatabase.md) for source selection,
-path rules, continuation requirements and failure behavior.
-
-Explicit DataFolder/LogFolder values take precedence independently. Unspecified
-folders use the instance defaults with UseDefaultFolder = 1 (the default).
-Set UseDefaultFolder = 0 to keep the directories recorded in the backup.
-Data/log directory existence is left to native RESTORE; preview only shows the
-planned mappings. Continuation keeps existing files in their current directories.
-If a differential or log introduces new files, folder options apply to those files
-only. The introducing restore command gets the MOVE clauses; existing files stay
-in place. Renamed destinations replace the source-name portion of each new
-basename or prefix the destination name when the source name is absent.
-
-An HTTP(S) or S3 BackupPath must identify one backup object, such as
-`s3://storage.example.test/backups/Application.bak`. It is treated as a single
-file, without remote folder discovery. A full initializes the destination;
-individual differential or log URLs continue a compatible unrecovered destination.
-Configure SQL Server storage credentials beforehand. S3 requires SQL Server 2022+;
-native endpoint and transport support applies to all URLs.
-
-DropConnections defaults to 1: an existing ONLINE destination is set to SINGLE_USER
-WITH ROLLBACK IMMEDIATE before pending restores. Unavailable destinations and
-no-op restores skip this step. Set DropConnections = 0 to disable it. Preview shows
-access-mode actions without executing them. The prior mode is restored when the
-same database remains ONLINE; see the reference for NORECOVERY and failure limits.
-
-OtherRestoreOptions defaults to `stats = 10` on media restore commands. To change
-progress reporting or add native options, pass a list such as
-`N'stats = 5, checksum, buffercount = 8'`; NULL disables the extra options.
-The preview returns the same ordered command table that execution consumes.
-
-## Parallel backups
+Pass `@Threads > 1` to restore multiple databases concurrently through temporary SQL Server Agent worker jobs (single-database targets, single-database files/URLs, and runs with at most one executable database run inline without SQL Agent):
 
 ```sql
-exec z.usp_BackupDatabasesParallel @Databases = N'UserDatabases',
-    @BackupType = N'Full', @BackupFolder = N'D:\Backups', @MaxConcurrentWorkers = 3;
+exec z.usp_RestoreDatabase
+	@BackupPath = N'D:\Backups',
+	@ExcludedDatabases = N'ScratchDB',
+	@RecoveryType = 'RECOVERY',
+	@Threads = 4;
 ```
 
-Waits for temporary Agent workers, attempts every selected database once and
-throws after completion if any task failed. Inspect retained TaskQueue results.
-Its temporary TaskQueue executors accept the standard `@Parameters nvarchar(max)`
-argument; each wrapper supplies its fixed backup inputs. Cleanup checks
-`z.v_TaskQueueRunningTasks` before dropping those temporary executors.
-See [parallel backup reference](reference/z.usp_BackupDatabasesParallel.md).
+See [z.usp_RestoreDatabase reference](reference/z.usp_RestoreDatabase.md) for the complete contract.

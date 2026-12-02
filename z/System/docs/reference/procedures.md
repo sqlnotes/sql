@@ -54,27 +54,39 @@ In preview mode, returns ordered `Ordinal`, `PartName` and `Definition` rows. In
 
 ## z.usp_CreateAllServiceJobs
 
-Sets up Schema Z's recurring general-maintenance job and removes unused managed schedules. Installation calls it on each deployment, including updates.
+Runs every schema-`z` service-job creator procedure and removes unused managed schedules. Installation calls it on each deployment, including updates.
 
-[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_CreateAllServiceJobs.sql)
+[Source](../../010-Jobs/modules/1070%20Procedures/z.usp_CreateAllServiceJobs.sql)
 
 ```sql
 create or alter procedure z.usp_CreateAllServiceJobs
 ```
 
-Creates or reconciles the hourly `General DailyMaintenance` job through the Jobs module. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction. The procedure is installed after Jobs, in `890-SystemBeforePost`.
+Calls [z.usp_ExecuteProcedures](#zusp_executeprocedures) for schema `z` procedures whose names start with `usp_CreateServiceJob_`, then calls `z.usp_RemoveOrphanedSchedule`. The procedure is defined in `010-Jobs` and follows `z.usp_ExecuteProcedures` error-continuation, transaction, and permission behavior.
+
+## z.usp_CreateServiceJob_System
+
+Creates or reconciles Schema Z's recurring hourly general-maintenance job through the Jobs module.
+
+[Source](../../modules/1070%20Procedures/z.usp_CreateServiceJob_System.sql)
+
+```sql
+create or alter procedure z.usp_CreateServiceJob_System
+```
+
+Creates or reconciles the hourly `General Hourly Maintenance` SQL Agent job executing `exec z.usp_GeneralHourlyMaintenance`. New jobs are enabled; an existing job keeps its enabled state. The caller needs Agent/msdb job and schedule permissions, including the default change of job owner to `sa`. Setup is not wrapped in a single transaction.
 
 ## z.usp_DataInitialization_PartitionedTableDataRetention
 
 Supplies default retention policies for the shared bigint and datetime partition schemes. Existing custom policies are preserved when initialization runs again.
 
-[Source](../../890-SystemBeforePost/1010%20Procedures/z.usp_DataInitialization_PartitionedTableDataRetention.sql)
+[Source](../../010-Partition/modules/1070%20Procedures/z.usp_DataInitialization_PartitionedTableDataRetention.sql)
 
 ```sql
 create or alter procedure z.usp_DataInitialization_PartitionedTableDataRetention
 ```
 
-Missing policies use monthly boundaries, three future periods, filegroup `Default`, six retained intervals and no archive step. The caller needs write access to the Partition policy table. The procedure has no parameters or result set and opens no explicit transaction.
+Missing policies use monthly boundaries, three future periods, filegroup `Default`, two retained intervals and no archive step. The caller needs write access to the Partition policy table. The procedure has no parameters or result set and opens no explicit transaction.
 
 ## z.usp_DataInitializationHelper
 
@@ -182,9 +194,9 @@ Executors in the same dispatcher database share one semaphore slot per target pr
 
 For example, thread 1 starts procedure 1. Thread 2 skips procedure 1, finishes procedure 2, and moves to procedure 3. When thread 1 finishes procedure 1, it reaches procedure 2 and runs it again because procedure 2 is no longer running. Procedure 2 has now executed twice.
 
-Use a single executor when each matching procedure should run once per call. Multiple executors are suitable only when repeated execution is acceptable. They can also run later procedures before earlier ones have finished in another thread.
+Use a single executor when each matching procedure should run once per call and remains installed. Multiple executors are suitable when repeated execution is acceptable or when each procedure drops itself before releasing its slot so later executors skip it. They can also run later procedures before earlier ones have finished in another thread.
 
-If discovery fails, the dispatcher raises the error and ends the call before executing any procedure. If a selected procedure raises a catchable error, the dispatcher rolls back any open transaction, releases the semaphore, and continues. It prints the collected execution errors after the scan. The dispatcher makes one attempt per selected procedure and ignores procedure return codes.
+If discovery fails, the dispatcher raises the error and ends the call before executing any procedure. If a listed procedure is dropped after discovery and before its execution slot is acquired, the dispatcher skips it without error. If a selected procedure raises a catchable error, the dispatcher rolls back any open transaction, releases the semaphore, and continues. It prints the collected execution errors after the scan. The dispatcher makes one attempt per selected procedure and ignores procedure return codes.
 
 Call the dispatcher from a connection without an enclosing transaction. Called procedures manage their own transactions, and any parameters must have defaults. The caller needs access to the target databases and permission to see and execute the selected procedures. Install Schema Z in the dispatcher database and use compatibility level 130 or later for `string_split`. Target databases can use older compatibility levels and can run without an installation.
 
@@ -211,14 +223,26 @@ Preview returns `ObjectName`, `NewName` and `ObjectType` without renaming anythi
 
 `@IgnoreError = 0` stops at the first failed rename; 1 prints that error and continues. Validation errors always stop the call. Renames are not wrapped in a transaction, so earlier changes can remain after a later failure. The procedure uses `xact_abort off` and does not roll back caller work. Metadata visibility and ALTER permissions determine what it can process. See [usage and migration examples](../usage.md#preview-and-enforce-naming-conventions).
 
-## z.usp_GeneralDailyMaintenance
+## z.usp_GeneralHourlyMaintenance
 
-Runs routine partition retention and enables out-of-row storage for large-value columns. The general-maintenance Agent job calls this procedure.
+Runs all schema-`z` hourly general-maintenance procedures sequentially through the shared executor. The `General Hourly Maintenance` Agent job calls this procedure.
 
-[Source](../../modules/1070%20Procedures/z.usp_GeneralDailyMaintenance.sql)
+[Source](../../modules/1070%20Procedures/z.usp_GeneralHourlyMaintenance.sql)
 
 ```sql
-create or alter procedure z.usp_GeneralDailyMaintenance
+create or alter procedure z.usp_GeneralHourlyMaintenance
+```
+
+Runs procedures in schema `z` whose names start with `usp_GeneralHourlyMaintenance` through [z.usp_ExecuteProcedures](#zusp_executeprocedures), excluding `usp_GeneralHourlyMaintenance` itself, in name order. Each maintenance procedure manages its own transactions; caught errors are collected and printed after the scan while remaining procedures continue. Call from a session without an enclosing transaction.
+
+## z.usp_GeneralHourlyMaintenance_System
+
+Runs routine partition retention and enables out-of-row storage for large-value columns. `z.usp_GeneralHourlyMaintenance` invokes this procedure as part of hourly maintenance.
+
+[Source](../../modules/1070%20Procedures/z.usp_GeneralHourlyMaintenance_System.sql)
+
+```sql
+create or alter procedure z.usp_GeneralHourlyMaintenance_System
 ```
 
 Retention follows the configured Partition policies and can remove data. The table-option update applies to eligible tables throughout the current database. These operations are not wrapped in one transaction and return no result set.
@@ -301,15 +325,22 @@ Set `@Confirm = 1` to proceed. Removal covers `z` plan guides and schema objects
 
 ## z.usp_SetLargeValueOutOfRow
 
-Enables SQL Server's out-of-row storage option for eligible large-value columns throughout the current database. It is used by general maintenance.
+Enables SQL Server's out-of-row storage option for a single table or across the current database. Specify a schema-qualified table name to limit the change to that table.
+
+```sql
+exec z.usp_SetLargeValueOutOfRow @FullTableName = N'dbo.Documents';
+```
+
+General maintenance omits `@FullTableName`, so it processes every table with max-length columns where the option is off. Passing `NULL` has the same effect. If the supplied name does not resolve to an eligible table in the current database, the procedure makes no change. ALTER permission is required. The procedure returns no result set and opens no transaction.
 
 [Source](../../modules/1070%20Procedures/z.usp_SetLargeValueOutOfRow.sql)
 
 ```sql
 create or alter procedure z.usp_SetLargeValueOutOfRow
+(
+	@FullTableName nvarchar(517) = null
+)
 ```
-
-Processes tables with max-length columns where the option is currently off, including tables outside schema `z`. ALTER permission is required. The procedure returns no result set and opens no transaction.
 
 ## z.usp_SkipTrigger
 
@@ -354,4 +385,4 @@ See Microsoft's [trace flag documentation](https://learn.microsoft.com/en-us/sql
 
 ## z.usp_SetSetting
 
-Creates or updates a named text setting in the current database. See [settings](settings.md#zusp_setsetting) for examples, parameter meanings and transaction behavior.
+Sets a named text value in the current database, skips equal values, and removes an existing setting when the supplied value is `NULL`. See [settings](settings.md#zusp_setsetting) for examples, parameter meanings and transaction behavior.

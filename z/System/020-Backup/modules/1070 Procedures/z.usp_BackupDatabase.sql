@@ -5,67 +5,74 @@ Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/modules/1070%20Procedures/z.usp_BackupDatabase.sql
 Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/docs/reference/z.usp_BackupDatabase.md
 
-Backs up selected databases sequentially to filesystem or supported URL destinations.
+Backs up selected databases sequentially or in parallel via SQL Server Agent to filesystem or supported URL destinations.
 */
 create or alter procedure z.usp_BackupDatabase
 (
-	@Databases nvarchar(max) = 'AllDatabases', --Group keyword, comma-separated names or JSON array.
-	@BackupType nvarchar(50) = 'Full', --'Full, Log, Diff'
-	@BackupFolder nvarchar(4000) = null, --Filesystem folder or Azure/S3 URL prefix.
+	@Databases nvarchar(max) = 'AllDatabases', -- Group keyword, comma-separated names or JSON array.
+	@BackupType nvarchar(50) = 'Full', -- Full, Log, Diff
+	@BackupFolder nvarchar(4000) = null, -- Filesystem folder or Azure/S3 URL prefix.
+	@CreateServerInstanceFolder bit = 1,
+	@CreateBackupTypeFolder bit = 1,
 	@BackupCompression bit = 1,
-	@OtherBackupOptions nvarchar(max) = null,-- 'stats = 1',
-	@ServerName sysname = null, --Backup path label; NULL uses @@servername.
-	@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
+	@CopyOnly bit = 0,
+	@OtherBackupOptions nvarchar(max) = null, -- e.g. 'stats = 1'
+	@Threads int = 1,
 	@FullBackupIfNeeded bit = 1,
-	@CopyOnly bit = 0
+	@BackupFileNameFormat nvarchar(4000) = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}',
+	@RetentionHours int = null,
+	@KeepLatestChain bit = 1
 )
 as
 begin
 	set nocount, xact_abort on;
 	if @@trancount > 0 or @@options & 2 = 2
-	begin
 		throw 50000, 'Backup cannot run inside a transaction or implicit transactions.', 1;
-	end
 
-	declare	@BackupPath nvarchar(max), @SQL nvarchar(max), @DatabaseName nvarchar(128), @StandardizedDatabaseName nvarchar(128), @FolderSeparator varchar(1),
-			@BackupFileName nvarchar(max), @Platform nvarchar(256), @DirectorySql nvarchar(max), @DirectoryAttempt int,
-			@IsUrl bit, @BackupDevice varchar(4), @BackupExtension varchar(5), @IsReadOnly bit,
-			@EffectiveBackupType nvarchar(50), @NeedsFull bit, @ExecSqlProcedure nvarchar(276), @DifferentialBaseLSN numeric(25,0),
-			@DifferentialBaseGUID uniqueidentifier, @PreviousBaseGUID uniqueidentifier, @LastLogBackupLSN numeric(25,0),
-			@EffectiveOptions nvarchar(max), @OptionSeparator nvarchar(4) = nchar(13) + nchar(10) + N', ',
-			@ServerLabel nvarchar(128), @InstanceLabel nvarchar(128), @InstanceSeparator int, @BackupTime datetime2(7),
-			@FormattedName nvarchar(max), @FormatOffset int, @TokenStart int, @TokenEnd int, @TokenValue nvarchar(128);
+	declare	@DatabaseBackupFolder nvarchar(max), @BackupPath nvarchar(max), @SQL nvarchar(max), @DatabaseName nvarchar(128), @StandardizedDatabaseName nvarchar(128),
+			@FolderSeparator varchar(1), @BackupFileName nvarchar(max), @Platform nvarchar(256), @DirectorySql nvarchar(max),
+			@DirectoryAttempt int, @IsUrl bit, @BackupDevice varchar(4), @BackupExtension varchar(15), @IsReadOnly bit,
+			@EffectiveBackupType nvarchar(50), @NeedsFull bit, @Proc nvarchar(276),
+			@DifferentialBaseLSN numeric(25,0), @DifferentialBaseGUID uniqueidentifier, @PreviousBaseGUID uniqueidentifier,
+			@LastLogBackupLSN numeric(25,0), @EffectiveOptions nvarchar(max), @OptionSeparator nvarchar(4) = nchar(13) + nchar(10) + N', ',
+			@LocalServerName sysname = trim(@@servername), @ServerLabel nvarchar(128), @InstanceLabel nvarchar(128), @InstanceSeparator int,
+			@Stamp nvarchar(27), @FormattedName nvarchar(max),
+			@RunBatchID uniqueidentifier = isnull(try_convert(uniqueidentifier, session_context(N'z.BackupDatabase.BatchID')), newid()),
+			@FailedCount int = 0, @FirstErrorMessage nvarchar(512), @DatabaseCount int = 0,
+			@StepStartTime datetime2(3), @StepEndTime datetime2(3), @StepIsCopyOnly bit, @ErrorNumber int, @ErrorMessage nvarchar(512),
+			@BackupStarted bit = 0, @FileExistedBeforeBackup bit = 0, @PartialBackupPath nvarchar(4000);
+
 	-- The primary file identifies the database base; newly added secondary files may have none.
-	declare	@ReadBaseSql nvarchar(max) = N'select	
-@BaseLSN = differential_base_lsn, @BaseGUID = differential_base_guid
-from sys.database_files 
-where file_id = 1 
-	and type = 0;
-',
+	declare	@ReadBaseSql nvarchar(max) = N'select @BaseLSN = differential_base_lsn, @BaseGUID = differential_base_guid from sys.database_files where file_id = 1 and type = 0;',
 			@ReadBaseParameters nvarchar(100) = N'@BaseLSN numeric(25,0) output, @BaseGUID uniqueidentifier output';
 
-	select	@BackupType = upper(trim(@BackupType)), @ServerName = nullif(trim(isnull(nullif(trim(@ServerName), N''), @@servername)), '');
+	select	@BackupType = upper(trim(@BackupType)),
+			@CreateServerInstanceFolder = isnull(@CreateServerInstanceFolder, 1),
+			@CreateBackupTypeFolder = isnull(@CreateBackupTypeFolder, 1),
+			@Threads = isnull(@Threads, 1);
 
 	if @BackupType is null or @BackupType not in ('FULL', 'LOG', 'DIFF')
 		throw 50000, '@BackupType must be Full, Log, or Diff', 1;
 
-	if @ServerName is null
-		throw 50000, 'ServerName must identify a server and an optional nonempty instance name.', 1;
+	if @RetentionHours <= 0
+		throw 50000, '@RetentionHours must be positive or NULL.', 1;
+
+	if @Threads <= 0
+		throw 50000, '@Threads must be positive.', 1;
 
 	if nullif(trim(@BackupFileNameFormat), N'') is null
 		select	@BackupFileNameFormat = N'{ServerName}${InstanceName}${DatabaseName}_{yyyyMMdd}_{HHmmssfffffff}';
 
-	select	@InstanceSeparator = charindex(N'\', @ServerName);
-	select	@ServerLabel = z.fn_StandardizeFileName(iif(@InstanceSeparator = 0, @ServerName, left(@ServerName, case when @InstanceSeparator > 0 then @InstanceSeparator - 1 else 0 end))),
-			@InstanceLabel = z.fn_StandardizeFileName(iif(@InstanceSeparator = 0, N'MSSQLSERVER', substring(@ServerName, @InstanceSeparator + 1, 128)));
+	select	@InstanceSeparator = charindex(N'\', @LocalServerName);
+	select	@ServerLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, @LocalServerName, left(@LocalServerName, iif(@InstanceSeparator > 0, @InstanceSeparator - 1, 0)))), N'')),
+			@InstanceLabel = z.fn_StandardizeFileName(nullif(trim(iif(@InstanceSeparator = 0, N'MSSQLSERVER', substring(@LocalServerName, @InstanceSeparator + 1, 128))), N''));
+	if @ServerLabel is null or @InstanceLabel is null
+		throw 50000, '@@servername must identify a server and an optional nonempty instance name.', 1;
 
-	if nullif(trim(translate(@OtherBackupOptions, nchar(9) + nchar(10) + nchar(11) + nchar(12) + nchar(13), N'     ')), N'') is null
-		select	@OtherBackupOptions = null;
+	select	@OtherBackupOptions = z.fn_FilterBackupOptions(@OtherBackupOptions);
 
 	if @BackupCompression is null
-	begin
-		select	@BackupCompression = isnull((select cast(value as int) from sys.configurations where name = 'backup compression default'), 0)
-	end
+		select	@BackupCompression = isnull((select cast(value as int) from sys.configurations where name = 'backup compression default'), 0);
 
 	declare @DatabasesJson nvarchar(max), @DatabasesCsv nvarchar(max);
 	if isjson(@Databases) = 1 and left(ltrim(translate(@Databases, nchar(9) + nchar(10) + nchar(13), N'   ')), 1) = N'['
@@ -73,47 +80,47 @@ where file_id = 1
 	else if @Databases not in (N'AllDatabases', N'UserDatabases', N'SystemDatabases')
 		select	@DatabasesCsv = @Databases;
 
-	declare @DatabaseList table(DatabaseName nvarchar(128) primary key, StandardizedDatabaseName nvarchar(128) not null, DataSizeMB bigint, IsReadOnly bit)
+	declare @DatabaseList table (DatabaseName nvarchar(128) primary key, StandardizedDatabaseName nvarchar(128) not null, DataSizeMB bigint, IsReadOnly bit);
 
-	insert into @DatabaseList(DatabaseName, StandardizedDatabaseName, DataSizeMB, IsReadOnly)
-		select	d.name, z.fn_StandardizeFileName(d.name), sum(cast(m.size as bigint)) * 8/1024, d.is_read_only
+	insert into @DatabaseList (DatabaseName, StandardizedDatabaseName, DataSizeMB, IsReadOnly)
+		select	d.name, z.fn_StandardizeFileName(d.name), sum(cast(m.size as bigint)) * 8 / 1024, d.is_read_only
 		from sys.databases d
 			inner join sys.master_files m on m.database_id = d.database_id
 		where d.state_desc not in ('RESTORING', 'RECOVERING', 'RECOVERY_PENDING', 'SUSPECT', 'EMERGENCY')
 			and d.name not in ('tempdb')
+			and d.source_database_id is null
 			and m.type_desc in ('ROWS')
 			and (
-					@Databases = N'AllDatabases'
-					or @Databases = N'UserDatabases' and d.name not in (N'master', N'model', N'msdb')
-					or @Databases = N'SystemDatabases' and d.name in (N'master', N'model', N'msdb')
-					or exists (select 1 from string_split(@DatabasesCsv, N',') s where trim(s.value) = d.name)
-					or exists (
-						select 1 from openjson(@DatabasesJson) j
-						where j.type = 1 and j.value = d.name and datalength(j.value) = datalength(d.name)
-					)
+				@Databases = N'AllDatabases'
+				or @Databases = N'UserDatabases' and d.name not in (N'master', N'model', N'msdb')
+				or @Databases = N'SystemDatabases' and d.name in (N'master', N'model', N'msdb')
+				or exists (select 1 from string_split(@DatabasesCsv, N',') s where trim(s.value) = d.name collate database_default)
+				or exists (select 1 from openjson(@DatabasesJson) j where j.type = 1 and j.value = d.name collate database_default and datalength(j.value) = datalength(d.name))
 			)
 			and (
-					@BackupType in ('FULL', 'DIFF')
-					or d.recovery_model_desc <> 'SIMPLE'
-				)
-		group by d.name, d.is_read_only
-	if @@rowcount = 0
+				@BackupType in ('FULL', 'DIFF')
+				or d.recovery_model_desc <> 'SIMPLE'
+			)
+		group by d.name, d.is_read_only;
+
+	select	@DatabaseCount = @@rowcount;
+	if @DatabaseCount = 0
 	begin
-		print 'No databases to be backup.'
-		return
-	end
+		print 'No databases to be backup.';
+		return;
+	end;
 
 	if @BackupFolder is null
-	begin
-		select	@BackupFolder = nullif(trim(cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000))), '')
-	end
-	select	@BackupFolder = nullif(trim(@BackupFolder), '')
+		select	@BackupFolder = nullif(trim(cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000))), N'');
+
+	select	@BackupFolder = nullif(trim(@BackupFolder), N'');
 	if @BackupFolder is null
 		throw 50000, 'Please specify backup folder', 1;
 
 	select	@IsUrl = iif(lower(left(@BackupFolder, 8)) = N'https://' or lower(left(@BackupFolder, 5)) = N's3://', 1, 0);
 	if lower(left(@BackupFolder, 5)) = N's3://' and convert(int, serverproperty('ProductMajorVersion')) < 16
 		throw 50000, 'S3 backup destinations require SQL Server 2022 or later.', 1;
+
 	if @IsUrl = 1
 		select	@FolderSeparator = '/', @BackupDevice = 'URL';
 	else
@@ -122,140 +129,350 @@ where file_id = 1
 		if @Platform is null or @Platform not in (N'Windows', N'Linux')
 			throw 50000, 'Unsupported backup filesystem platform.', 1;
 		select	@FolderSeparator = iif(@Platform = N'Linux', '/', '\'), @BackupDevice = 'DISK';
-		if @Platform = N'Windows' select @BackupFolder = replace(@BackupFolder, N'/', N'\');
+		if @Platform = N'Windows'
+			select	@BackupFolder = replace(@BackupFolder, N'/', N'\');
 	end
+
 	while right(@BackupFolder, 1) = @FolderSeparator and len(@BackupFolder) > 1
-		select	@BackupFolder = left(@BackupFolder, len(@BackupFolder) -1)
+		select	@BackupFolder = left(@BackupFolder, len(@BackupFolder) - 1);
 
-
-	begin try
+	if @Threads = 1 or @DatabaseCount = 1
+	begin
 		declare cCommands cursor local static for
 			select	DatabaseName, StandardizedDatabaseName, IsReadOnly
-			from @DatabaseList order by DataSizeMB asc;
+			from @DatabaseList
+			order by DataSizeMB desc, DatabaseName asc;
 		open cCommands;
 		fetch next from cCommands into @DatabaseName, @StandardizedDatabaseName, @IsReadOnly;
 		while @@fetch_status = 0
 		begin
-			select	@EffectiveBackupType = @BackupType, @NeedsFull = 0;
-			if @FullBackupIfNeeded = 1 and @BackupType in ('DIFF', 'LOG')
-			begin
-				select	@ExecSqlProcedure = quotename(@DatabaseName) + N'.sys.sp_executesql', 
-						@DifferentialBaseLSN = null, @DifferentialBaseGUID = null, @LastLogBackupLSN = null;
-				exec @ExecSqlProcedure @ReadBaseSql, @ReadBaseParameters, @BaseLSN = @DifferentialBaseLSN output, @BaseGUID = @DifferentialBaseGUID output;
-				if @BackupType = 'LOG'
+			select	@EffectiveBackupType = @BackupType, @NeedsFull = 0, @BackupFileName = null, @StepStartTime = sysutcdatetime(),
+					@BackupStarted = 0, @FileExistedBeforeBackup = 0,
+					@StepIsCopyOnly = iif(@BackupType = 'DIFF', 0, iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0)),
+					@DatabaseBackupFolder = convert(nvarchar(max), @BackupFolder) + iif(right(@BackupFolder, 1) = @FolderSeparator, N'', @FolderSeparator)
+								+ iif(@CreateServerInstanceFolder = 1, @ServerLabel + @FolderSeparator + @InstanceLabel + @FolderSeparator, N'')
+								+ @StandardizedDatabaseName;
+			begin try
+				if @FullBackupIfNeeded = 1 and @BackupType in ('DIFF', 'LOG')
 				begin
-					select	@LastLogBackupLSN = last_log_backup_lsn 
-					from sys.database_recovery_status 
-					where database_id = db_id(@DatabaseName);
-				end
-				if @BackupType = 'DIFF' and (@DifferentialBaseLSN is null or @DifferentialBaseGUID is null)
-					or @BackupType = 'LOG' and @LastLogBackupLSN is null
-					select	@NeedsFull = 1, @EffectiveBackupType = 'FULL';
-				if @NeedsFull = 1 and @IsReadOnly = 1
-					throw 50000, 'FullBackupIfNeeded cannot establish a regular full backup under the read-only COPY_ONLY policy.', 1;
-				if @NeedsFull = 1 and @CopyOnly = 1
-					throw 50000, 'FullBackupIfNeeded requires a regular full backup. Set CopyOnly to 0 to establish the backup base.', 1;
-				select	@PreviousBaseGUID = @DifferentialBaseGUID;
-			end
-			while @EffectiveBackupType is not null
-			begin
-				select	@BackupPath = convert(nvarchar(max), @BackupFolder)
-						+ iif(right(@BackupFolder, 1) = @FolderSeparator, N'', @FolderSeparator)
-						+ @ServerLabel + @FolderSeparator + @InstanceLabel
-						+ @FolderSeparator + @StandardizedDatabaseName + @FolderSeparator + @EffectiveBackupType + @FolderSeparator,
-						@BackupTime = sysutcdatetime(), @FormattedName = N'', @FormatOffset = 1;
-				while 1 = 1
-				begin
-					select	@TokenStart = charindex(N'{', @BackupFileNameFormat, @FormatOffset);
-					select	@TokenEnd = charindex(N'}', @BackupFileNameFormat, @TokenStart + 1);
-					if @TokenStart = 0 or @TokenEnd = 0
-					begin
-						select	@FormattedName += substring(@BackupFileNameFormat, @FormatOffset, 4000);
-						break;
-					end
-					select	@TokenValue = case substring(@BackupFileNameFormat, @TokenStart, @TokenEnd - @TokenStart + 1)
-							when N'{ServerName}' then @ServerLabel 
-							when N'{InstanceName}' then @InstanceLabel 
-							when N'{DatabaseName}' then @StandardizedDatabaseName 
-							when N'{BackupType}' then @EffectiveBackupType
-							when N'{yyyyMMdd}' then convert(nvarchar(8), @BackupTime, 112)
-							when N'{HHmmssfffffff}' then format(@BackupTime, 'HHmmssfffffff', 'en-US')
-							when N'{HHmmssffffff}' then format(@BackupTime, 'HHmmssffffff', 'en-US')
-							when N'{HHmmss}' then format(@BackupTime, 'HHmmss', 'en-US')
-							when N'{fffffff}' then format(@BackupTime, 'fffffff', 'en-US')
-							when N'{ffffff}' then format(@BackupTime, 'ffffff', 'en-US') end;
-					-- Keep scanning the template after a literal opening brace.
-					select	@FormattedName += substring(@BackupFileNameFormat, @FormatOffset, @TokenStart - @FormatOffset)
-								+ isnull(@TokenValue, substring(@BackupFileNameFormat, @TokenStart, 1)),
-							@FormatOffset = iif(@TokenValue is null, @TokenStart, @TokenEnd) + 1;
-				end
-				select	@BackupExtension =	case @EffectiveBackupType 
-												when 'FULL' then '.bak' 
-												when 'DIFF' then '.diff' 
-												else '.trn' 
-											end;
-				select	@BackupFileName = @BackupPath + z.fn_StandardizeFileName(@FormattedName) + @BackupExtension;
-				if @IsUrl = 0
-				begin
-					select	@DirectoryAttempt = 0;
-					while not exists(select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1)
-					begin
-						select	@DirectoryAttempt += 1;
-						begin try
-							-- A Unicode literal lets the extended procedure use the path's inferred string type.
-							select	@DirectorySql = N'exec master.sys.xp_create_subdir N''' + replace(@BackupPath, N'''', N'''''') + N''';';
-							exec(@DirectorySql);
-						end try
-						begin catch
-							if @DirectoryAttempt >= 3 and not exists(select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1) 
-								throw;
-						end catch;
-						if exists(select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1) 
-							break;
-						if @DirectoryAttempt >= 3 throw 50000, 'Backup directory creation failed.', 1;
-						-- Concurrent creators may race on shared ancestors; retry the remaining path.
-						waitfor delay '00:00:00.100';
-					end
-				end
-				if @EffectiveBackupType in ('FULL', 'DIFF')
-					select	@SQL = 'backup database ' + quotename(@DatabaseName) + ' to ' + @BackupDevice + ' = N''' + replace(@BackupFileName, N'''', N'''''') + ''' with ';
-				else
-					select	@SQL = 'backup log ' + quotename(@DatabaseName) + ' to ' + @BackupDevice + ' = N''' + replace(@BackupFileName, N'''', N'''''') + ''' with ';
-				select	@EffectiveOptions = iif(@BackupCompression = 1, N'compression', N'no_compression');
-				if @EffectiveBackupType = 'DIFF'
-					select	@EffectiveOptions += @OptionSeparator + N'differential';
-				if @CopyOnly = 1 or @IsReadOnly = 1
-					select	@EffectiveOptions += @OptionSeparator + N'copy_only';
-				select	@EffectiveOptions += coalesce(@OptionSeparator + @OtherBackupOptions, N'');
-				select	@SQL += @EffectiveOptions;
-				print @SQL;
-				exec(@SQL);
-				if @NeedsFull = 1 and @EffectiveBackupType = 'FULL'
-				begin
-					select	@DifferentialBaseLSN = null, @DifferentialBaseGUID = null;
-					exec @ExecSqlProcedure @ReadBaseSql, @ReadBaseParameters,
-						@BaseLSN = @DifferentialBaseLSN output, @BaseGUID = @DifferentialBaseGUID output;
-					if @DifferentialBaseLSN is null or @DifferentialBaseGUID is null or @DifferentialBaseGUID = @PreviousBaseGUID
-						throw 50000, 'The fallback full backup did not establish a new differential base. Do not use COPY_ONLY for FullBackupIfNeeded.', 1;
+					select	@Proc = quotename(@DatabaseName) + N'.sys.sp_executesql',
+							@DifferentialBaseLSN = null, @DifferentialBaseGUID = null, @LastLogBackupLSN = null;
+					exec @Proc	@ReadBaseSql, @ReadBaseParameters, @BaseLSN = @DifferentialBaseLSN output, @BaseGUID = @DifferentialBaseGUID output;
+
 					if @BackupType = 'LOG'
-					begin
-						select	@LastLogBackupLSN = null;
-						select	@LastLogBackupLSN = last_log_backup_lsn from sys.database_recovery_status where database_id = db_id(@DatabaseName);
-						if @LastLogBackupLSN is null
-							throw 50000, 'The fallback full backup did not initialize log backups.', 1;
-					end
-					select	@EffectiveBackupType = iif(@BackupType = 'LOG', 'LOG', null), @NeedsFull = 0;
+						select	@LastLogBackupLSN = last_log_backup_lsn
+						from sys.database_recovery_status
+						where database_id = db_id(@DatabaseName);
+
+					if (@BackupType = 'DIFF' and (@DifferentialBaseLSN is null or @DifferentialBaseGUID is null))
+						or (@BackupType = 'LOG' and @LastLogBackupLSN is null)
+						select	@NeedsFull = 1,
+								@EffectiveBackupType = 'FULL',
+								@StepIsCopyOnly = iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0);
+
+					if @NeedsFull = 1 and @IsReadOnly = 1
+						throw 50000, 'FullBackupIfNeeded cannot establish a regular full backup under the read-only COPY_ONLY policy.', 1;
+					if @NeedsFull = 1 and @CopyOnly = 1
+						throw 50000, 'FullBackupIfNeeded requires a regular full backup. Set CopyOnly to 0 to establish the backup base.', 1;
+					select	@PreviousBaseGUID = @DifferentialBaseGUID;
 				end
-				else
-					select	@EffectiveBackupType = null;
-			end
+
+				while @EffectiveBackupType is not null
+				begin
+					select	@StepStartTime = sysutcdatetime(), @BackupFileName = null,
+							@BackupStarted = 0, @FileExistedBeforeBackup = 0,
+							@Stamp = convert(nvarchar(27), sysutcdatetime(), 121),
+							@StepIsCopyOnly = iif(@EffectiveBackupType = 'DIFF', 0, iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0)),
+							@BackupPath = @DatabaseBackupFolder + @FolderSeparator + iif(@CreateBackupTypeFolder = 1, @EffectiveBackupType + @FolderSeparator, N'');
+
+					select	@FormattedName = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+								convert(nvarchar(max), @BackupFileNameFormat) collate Latin1_General_100_BIN2,
+								N'{yyyyMMdd}', substring(@Stamp, 1, 4) + substring(@Stamp, 6, 2) + substring(@Stamp, 9, 2)),
+								N'{HHmmssfffffff}', substring(@Stamp, 12, 2) + substring(@Stamp, 15, 2) + substring(@Stamp, 18, 2) + substring(@Stamp, 21, 7)),
+								N'{HHmmssffffff}', substring(@Stamp, 12, 2) + substring(@Stamp, 15, 2) + substring(@Stamp, 18, 2) + substring(@Stamp, 21, 6)),
+								N'{HHmmss}', substring(@Stamp, 12, 2) + substring(@Stamp, 15, 2) + substring(@Stamp, 18, 2)),
+								N'{fffffff}', substring(@Stamp, 21, 7)),
+								N'{ffffff}', substring(@Stamp, 21, 6)),
+								N'{BackupType}', @EffectiveBackupType),
+								N'{ServerName}', @ServerLabel),
+								N'{InstanceName}', @InstanceLabel),
+								N'{DatabaseName}', @StandardizedDatabaseName);
+
+					select	@BackupExtension = case @EffectiveBackupType
+													when 'FULL' then iif(@StepIsCopyOnly = 1, '.copyonly.bak', '.bak')
+													when 'DIFF' then '.diff'
+													else iif(@StepIsCopyOnly = 1, '.copyonly.trn', '.trn')
+												end;
+					select	@BackupFileName = @BackupPath + z.fn_StandardizeFileName(@FormattedName) + @BackupExtension;
+
+					if @IsUrl = 0
+					begin
+						select	@DirectoryAttempt = 0;
+						while not exists (select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1)
+						begin
+							select	@DirectoryAttempt += 1;
+							begin try
+								-- A Unicode literal lets the extended procedure use the path's inferred string type.
+								select	@DirectorySql = N'exec master.sys.xp_create_subdir N''' + replace(@BackupPath, N'''', N'''''') + N''';';
+								exec(@DirectorySql);
+							end try
+							begin catch
+								if @DirectoryAttempt >= 3 and not exists (select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1)
+									throw;
+							end catch;
+							if exists (select * from sys.dm_os_file_exists(@BackupPath) where file_is_a_directory = 1)
+								break;
+							if @DirectoryAttempt >= 3
+								throw 50000, 'Backup directory creation failed.', 1;
+							-- Concurrent creators may race on shared ancestors; retry the remaining path.
+							waitfor delay '00:00:01';
+						end
+					end
+
+					select	@SQL = iif(@EffectiveBackupType in ('FULL', 'DIFF'), 'backup database ', 'backup log ')
+								+ quotename(@DatabaseName) + ' to ' + @BackupDevice + ' = N''' + replace(@BackupFileName, N'''', N'''''') + ''' with ',
+							@EffectiveOptions = iif(@BackupCompression = 1, N'compression', N'no_compression');
+
+					if @EffectiveBackupType = 'DIFF'
+						select	@EffectiveOptions += @OptionSeparator + N'differential';
+					if @CopyOnly = 1 or @IsReadOnly = 1
+						select	@EffectiveOptions += @OptionSeparator + N'copy_only';
+					select	@EffectiveOptions += coalesce(@OptionSeparator + @OtherBackupOptions, N'');
+					select	@SQL += @EffectiveOptions;
+
+					if @IsUrl = 0 and @BackupFileName is not null and len(@BackupFileName) <= 4000
+						select	@FileExistedBeforeBackup = iif(exists (select 1 from sys.dm_os_file_exists(@BackupFileName) where file_exists = 1), 1, 0);
+					select	@BackupStarted = 1;
+					exec(@SQL);
+					select	@BackupStarted = 0;
+
+					select	@StepEndTime = sysutcdatetime();
+					insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, BackupFile, StartTime, EndTime, DurationMs, Status)
+						values (@RunBatchID, 'Backup', @DatabaseName, @EffectiveBackupType, @StepIsCopyOnly, left(@BackupFileName, 1024), @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), 'Succeeded');
+
+					if @NeedsFull = 1 and @EffectiveBackupType = 'FULL'
+					begin
+						select	@BackupFileName = null, @StepStartTime = sysutcdatetime(), @EffectiveBackupType = @BackupType,
+								@StepIsCopyOnly = iif(@BackupType = 'DIFF', 0, iif(@CopyOnly = 1 or @IsReadOnly = 1, 1, 0)),
+								@DifferentialBaseLSN = null, @DifferentialBaseGUID = null;
+						exec @Proc @ReadBaseSql, @ReadBaseParameters, @BaseLSN = @DifferentialBaseLSN output, @BaseGUID = @DifferentialBaseGUID output;
+						if @DifferentialBaseLSN is null or @DifferentialBaseGUID is null or @DifferentialBaseGUID = @PreviousBaseGUID
+							throw 50000, 'The fallback full backup did not establish a new differential base. Do not use COPY_ONLY for FullBackupIfNeeded.', 1;
+						if @BackupType = 'LOG'
+						begin
+							select	@LastLogBackupLSN = null;
+							select	@LastLogBackupLSN = last_log_backup_lsn
+							from sys.database_recovery_status
+							where database_id = db_id(@DatabaseName);
+							if @LastLogBackupLSN is null
+								throw 50000, 'The fallback full backup did not initialize log backups.', 1;
+						end
+						select	@EffectiveBackupType = iif(@BackupType = 'LOG', 'LOG', null), @NeedsFull = 0;
+					end
+					else
+					begin
+						select	@EffectiveBackupType = null;
+					end
+				end
+
+				if @IsUrl = 0 and @RetentionHours is not null and len(@DatabaseBackupFolder) <= 4000
+				begin
+					begin try
+						exec z.usp_CleanupDatabaseBackups
+							@BackupFolder = @DatabaseBackupFolder,
+							@RetentionHours = @RetentionHours,
+							@BackupType = @BackupType,
+							@KeepLatestChain = @KeepLatestChain;
+					end try
+					begin catch
+					end catch;
+				end
+			end try
+			begin catch
+				select	@StepEndTime = sysutcdatetime(), @ErrorNumber = error_number(), @ErrorMessage = left(error_message(), 512),
+						@FailedCount += 1, @FirstErrorMessage = isnull(@FirstErrorMessage, @DatabaseName + N': ' + left(error_message(), 440));
+				insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, BackupFile, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
+					values (@RunBatchID, 'Backup', @DatabaseName, @EffectiveBackupType, @StepIsCopyOnly, left(@BackupFileName, 1024), @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), 'Failed', @ErrorNumber, @ErrorMessage);
+				print N'Backup failed for ' + quotename(@DatabaseName) + N': ' + isnull(@ErrorMessage, N'');
+				if @BackupStarted = 1 and @IsUrl = 0 and @FileExistedBeforeBackup = 0 and @BackupFileName is not null and len(@BackupFileName) <= 4000
+				begin
+					begin try
+						select	@PartialBackupPath = @BackupFileName;
+						if exists (select 1 from sys.dm_os_file_exists(@PartialBackupPath) where file_exists = 1)
+							exec master.sys.xp_delete_files @PartialBackupPath;
+					end try
+					begin catch
+					end catch;
+				end
+			end catch;
+
 			fetch next from cCommands into @DatabaseName, @StandardizedDatabaseName, @IsReadOnly;
 		end
 		close cCommands;
 		deallocate cCommands;
+	end
+	else
+	begin
+		if z.fn_IsSQLAgentRunning() <> 1
+			throw 50000, 'SQL Server Agent is not running or is not visible to this caller.', 1;
+
+		select	@RunBatchID = newid();
+
+		declare	@MinHistoryID bigint = datediff_big(second, '19000101', dateadd(second, -10, getutcdate())) * 268435456,
+				@ActionID uniqueidentifier, @TaskPrefix sysname, @TaskName nvarchar(128),
+				@BackupArguments nvarchar(max), @TaskDDL nvarchar(max),
+				@DatabaseID int, @CreateDate datetime, @TaskOrdinal int = 0,
+				@DatabaseLiteral nvarchar(max), @DatabaseSelectorLiteral nvarchar(max), @IdentityPredicate nvarchar(max),
+				@BackupTypeLiteral nvarchar(60) = N'''' + replace(@BackupType, N'''', N'''''') + N'''',
+				@BatchIDLiteral nvarchar(40) = N'''' + convert(nvarchar(36), @RunBatchID) + N'''',
+				@IsCopyOnlyLiteral nvarchar(1);
+
+		select	@BackupArguments = convert(nvarchar(max), N', @BackupType = N''') + replace(@BackupType, N'''', N'''''') + N''''
+				+ N', @BackupFolder = N''' + replace(convert(nvarchar(max), @BackupFolder), N'''', N'''''') + N''''
+				+ N', @BackupCompression = ' + convert(nvarchar(4), @BackupCompression)
+				+ N', @OtherBackupOptions = ' + isnull(N'N''' + replace(@OtherBackupOptions, N'''', N'''''') + N'''', N'null')
+				+ N', @BackupFileNameFormat = N''' + replace(convert(nvarchar(max), @BackupFileNameFormat), N'''', N'''''') + N''''
+				+ N', @FullBackupIfNeeded = ' + isnull(convert(nvarchar(4), @FullBackupIfNeeded), N'null')
+				+ N', @CopyOnly = ' + isnull(convert(nvarchar(4), @CopyOnly), N'null')
+				+ N', @CreateServerInstanceFolder = ' + convert(nvarchar(4), @CreateServerInstanceFolder)
+				+ N', @CreateBackupTypeFolder = ' + convert(nvarchar(4), @CreateBackupTypeFolder)
+				+ N', @RetentionHours = ' + isnull(convert(nvarchar(11), @RetentionHours), N'null')
+				+ N', @KeepLatestChain = ' + isnull(convert(nvarchar(4), @KeepLatestChain), N'null')
+				+ N', @Threads = 1;';
+
+		exec z.usp_WorkerPoolGetNames
+			@ActionID = @ActionID output,
+			@TaskProcedurePrefix = @TaskPrefix output;
+
+		begin try
+			declare cTasks cursor local fast_forward for
+				select	d.database_id, l.DatabaseName, d.create_date, l.IsReadOnly
+				from @DatabaseList l
+					inner join sys.databases d on d.name collate database_default = l.DatabaseName
+				order by l.DataSizeMB desc, l.DatabaseName asc;
+			open cTasks;
+			fetch next from cTasks into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
+			while @@fetch_status = 0
+			begin
+				select	@TaskOrdinal += 1;
+				select	@TaskName = @TaskPrefix + right(N'00000' + convert(nvarchar(10), @TaskOrdinal), 5),
+						@DatabaseLiteral = N'N''' + replace(@DatabaseName, N'''', N'''''') + N'''',
+						@DatabaseSelectorLiteral = N'N''["' + replace(string_escape(@DatabaseName, 'json'), N'''', N'''''') + N'"]''',
+						@IsCopyOnlyLiteral = iif(@BackupType = 'DIFF', N'0', iif(@CopyOnly = 1 or @IsReadOnly = 1, N'1', N'0'));
+				select	@IdentityPredicate = convert(nvarchar(max), N'database_id = ') + convert(nvarchar(11), @DatabaseID)
+						+ N' and name = ' + @DatabaseLiteral + N' and create_date = convert(datetime, N'''
+						+ convert(nvarchar(23), @CreateDate, 121) + N''', 121) and state = 0';
+				select	@TaskDDL = N'create procedure [z].' + quotename(@TaskName) + N'
+as
+begin
+	set nocount, xact_abort on;
+	declare	@StepStartTime datetime2(3) = sysutcdatetime(), @StepEndTime datetime2(3),
+			@ErrorNumber int, @ErrorMessage nvarchar(512);
+	begin try
+		exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = ' + @BatchIDLiteral + N';
+		if not exists (select 1 from sys.databases where ' + @IdentityPredicate + N')
+			throw 50000, ''The selected database is no longer the same online database.'', 1;
+		exec z.usp_BackupDatabase @Databases = ' + @DatabaseSelectorLiteral + @BackupArguments + N'
 	end try
 	begin catch
-		throw;
-	end catch
+		if @@trancount > 0
+			rollback;
+		select	@StepEndTime = sysutcdatetime(), @ErrorNumber = error_number(), @ErrorMessage = left(error_message(), 512);
+		begin try
+			if not exists (
+				select	1
+				from z.BackupRestoreHistory
+				where HistoryID >= ' + convert(nvarchar(21), @MinHistoryID) + N'
+					and BatchID = ' + @BatchIDLiteral + N'
+					and DatabaseName = ' + @DatabaseLiteral + N'
+					and Status = ''Failed''
+			)
+				insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, BackupType, IsCopyOnly, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
+					values (' + @BatchIDLiteral + N', ''Backup'', ' + @DatabaseLiteral + N', ' + @BackupTypeLiteral + N', ' + @IsCopyOnlyLiteral + N', @StepStartTime, @StepEndTime, datediff_big(millisecond, @StepStartTime, @StepEndTime), ''Failed'', @ErrorNumber, @ErrorMessage);
+		end try
+		begin catch
+		end catch;
+	end catch;
+	begin try
+		exec sys.sp_set_session_context @key = N''z.BackupDatabase.BatchID'', @value = null;
+	end try
+	begin catch
+	end catch;
+	drop procedure if exists [z].' + quotename(@TaskName) + N';
+end;';
+				exec(@TaskDDL);
+				fetch next from cTasks into @DatabaseID, @DatabaseName, @CreateDate, @IsReadOnly;
+			end;
+			close cTasks;
+			deallocate cTasks;
+
+			exec z.usp_WorkerPoolStart
+				@ActionID = @ActionID,
+				@WorkerCount = @Threads;
+		end try
+		begin catch
+			if @@trancount > 0
+				rollback;
+			set context_info 0x;
+			begin try
+				exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
+			end try
+			begin catch
+				if @@trancount > 0
+					rollback;
+			end catch;
+			throw;
+		end catch;
+
+		;with BatchHistory as
+		(
+			select	HistoryID, DatabaseName, BackupType, Status, ErrorMessage
+			from z.BackupRestoreHistory
+			where HistoryID >= @MinHistoryID
+				and BatchID = @RunBatchID
+				and Operation = 'Backup'
+		),
+		DatabaseOutcomes as
+		(
+			select	l.DatabaseName,
+					isnull(f.ErrorMessage, N'Backup worker task did not complete.') ErrorMessage,
+					isnull(f.HistoryID, 9223372036854775807) SortKey
+			from @DatabaseList l
+				outer apply (
+					select	top (1) h.HistoryID, isnull(h.ErrorMessage, N'Backup failed.') ErrorMessage
+					from BatchHistory h
+					where h.DatabaseName collate database_default = l.DatabaseName
+						and h.Status = 'Failed'
+					order by h.HistoryID asc
+				) f
+			where f.HistoryID is not null
+				or not exists (
+					select	1
+					from BatchHistory h
+					where h.DatabaseName collate database_default = l.DatabaseName
+						and h.Status = 'Succeeded'
+						and (@BackupType <> 'LOG' or h.BackupType = 'LOG')
+				)
+		),
+		OrderedFailures as
+		(
+			select	DatabaseName, ErrorMessage,
+					row_number() over (order by SortKey asc, DatabaseName asc) RowNum
+			from DatabaseOutcomes
+		)
+		select	@FailedCount = count(*),
+				@FirstErrorMessage = max(case when RowNum = 1 then DatabaseName + N': ' + left(ErrorMessage, 440) end)
+		from OrderedFailures;
+	end;
+
+	if @FailedCount > 0
+	begin
+		select	@ErrorMessage = iif(
+					@FailedCount = 1,
+					N'Backup failed for 1 database (' + @FirstErrorMessage + N').',
+					concat(N'Backup failed for ', @FailedCount, N' databases. First failure: ', @FirstErrorMessage)
+				);
+		throw 50000, @ErrorMessage, 1;
+	end
 end
 go

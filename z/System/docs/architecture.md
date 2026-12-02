@@ -16,9 +16,9 @@ System baseline creates `z.SeqGeneralID` and the shared bigint/datetime partitio
 
 Naming enforcement uses explicit schema/table selectors in `z.usp_ForceNamingConvention`. Root post passes `@SchemaNames = N'["z"]'`; no schema registry is maintained.
 
-`z.usp_DataInitialization_PartitionedTableDataRetention` inserts missing generic bigint/datetime policies: monthly, interval 1, three future boundaries, an expiration cutoff six intervals before the current period, default filegroup, archive disabled. Root post runs again during repeats and preserves existing policy values.
+`z.usp_DataInitialization_PartitionedTableDataRetention` inserts missing generic bigint/datetime policies: monthly, interval 1, three future boundaries, an expiration cutoff two intervals before the current period, default filegroup, archive disabled. Root post runs again during repeats and preserves existing policy values.
 
-`z.usp_GeneralDailyMaintenance` calls Partition retention then enables out-of-row large values across eligible tables in the current database. [z.usp_CreateAllServiceJobs](../890-SystemBeforePost/1010%20Procedures/z.usp_CreateAllServiceJobs.sql) is defined in 890-SystemBeforePost after Jobs; root post calls it to create or reconcile hourly maintenance and remove orphaned schedules.
+`z.usp_GeneralHourlyMaintenance` uses `z.usp_ExecuteProcedures` to run every schema-`z` procedure starting with `usp_GeneralHourlyMaintenance` (excluding itself), including `z.usp_GeneralHourlyMaintenance_System`, which runs Partition retention then enables out-of-row large values across eligible tables in the current database. [z.usp_CreateAllServiceJobs](../010-Jobs/modules/1070%20Procedures/z.usp_CreateAllServiceJobs.sql) is defined in Jobs and [z.usp_CreateServiceJob_System](../modules/1070%20Procedures/z.usp_CreateServiceJob_System.sql) in System modules; [DeprecatedObject.sql](../post/DeprecatedObject.sql) removes the retired `General DailyMaintenance` job, and root post calls `z.usp_CreateAllServiceJobs` to dispatch every schema-`z` `usp_CreateServiceJob_*` procedure and remove orphaned schedules.
 
 ## Transactions and concurrency
 
@@ -30,7 +30,7 @@ Several catch blocks roll back any open transaction, including the caller's work
 
 ## Post objects and version marker
 
-[DeprecatedObject.sql](../post/DeprecatedObject.sql) removes System-owned retired objects on each eligible repeat, grouped by object type. Feature subsystems own their retired-object cleanup in their own `post` folders: [Jobs](../010-Jobs/post/DeprecatedObject.sql), [TaskQueue](../012-TaskQueue/post/DeprecatedObject.sql), [Backup](../020-Backup/post/DeprecatedObject.sql) and [Monitoring](../020-Monitoring/post/DeprecatedObject.sql). Each cleanup runs after its owning subsystem's replacement modules. Schema objects are removed through `z.usp_DropObject`; unsupported partition objects use guarded statements. [GeneralPostScript.sql](../post/GeneralPostScript.sql) executes initialization, naming enforcement and general-maintenance job setup. [Remove-blocker pre-post module](../890-SystemBeforePost/1010%20Procedures/z.usp_RemoveBlocker.sql) defines a cross-feature helper in 890-SystemBeforePost after Jobs exists. Its [reference](reference/remove-blocker.md) describes generated temporary procedures/jobs and session termination.
+[DeprecatedObject.sql](../post/DeprecatedObject.sql) removes System-owned retired objects and jobs on each eligible repeat, grouped by object type. Feature subsystems own their retired-object cleanup in their own `post` folders: [Jobs](../010-Jobs/post/DeprecatedObject.sql), [TaskQueue](../012-TaskQueue/post/DeprecatedObject.sql), [Backup](../020-Backup/post/DeprecatedObject.sql) and [Monitoring](../020-Monitoring/post/DeprecatedObject.sql). Each cleanup runs after its owning subsystem's replacement modules. Schema objects are removed through `z.usp_DropObject`, retired System service jobs are removed through `z.usp_RemoveServiceJob`, and unsupported partition objects use guarded statements. [GeneralPostScript.sql](../post/GeneralPostScript.sql) executes initialization, naming enforcement and general-maintenance job setup. [z.usp_RemoveBlocker](../modules/1070%20Procedures/z.usp_RemoveBlocker.sql) defines a System helper that uses Jobs procedures and functions. Its [reference](reference/remove-blocker.md) describes generated temporary procedures/jobs and session termination.
 
 Retired names and their current replacements:
 
@@ -41,6 +41,7 @@ Retired names and their current replacements:
 | `z.usp_CheckSystemHealthTrace` | `z.usp_CollectSystemHealthEvents` |
 | `z.usp_CollectInfo` | Call `z.usp_CollectSystemHealthEvents` and `z.usp_TakeSnapshotActiveSessions` directly as needed |
 | `z.usp_DatabaseBackup` | `z.usp_BackupDatabase` |
+| `z.usp_GeneralDailyMaintenance` | `z.usp_GeneralHourlyMaintenance_System` (invoked through `z.usp_GeneralHourlyMaintenance`) |
 | `z.usp_RemoveZSchema` | `z.usp_RemoveSchemaZ` |
 | `z.v_ObjectSpaceUsage` | `z.v_IndexSpaceUsed` |
 | `z.v_IndexSpaceUsage` | `z.v_IndexSpaceUsed` |

@@ -2,6 +2,7 @@
 
 -- Procedures
 exec z.usp_DropObject @ObjectName = N'z.usp_DataInitialization_DatabaseSchemas';
+exec z.usp_DropObject @ObjectName = N'z.usp_GeneralDailyMaintenance';
 exec z.usp_DropObject @ObjectName = N'z.usp_RemoveZSchema';
 
 -- Views
@@ -44,4 +45,5 @@ begin
 		print 'Deprecated partition function PF_zPartitionGeneric is still in use; retained.';
 end
 
--- Schemas
+-- Jobs
+exec z.usp_RemoveServiceJob @Name = N'General DailyMaintenance';

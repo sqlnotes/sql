@@ -14,7 +14,7 @@ from z.PartitionedTableDataRetention
 where PartitionFunctionName in (N'PF_SchemaZPartitionGeneric', N'PF_SchemaZPartitionGenericDateTime');
 ```
 
-Missing generic policies are seeded monthly/1, three future boundaries, an expiration cutoff six intervals before the current period, and switched-table retention disabled. Existing policy values are preserved. Table defaults use a cutoff distance of 12 intervals and switched-table retention enabled.
+Missing generic policies are seeded monthly/1, three future boundaries, an expiration cutoff two intervals before the current period, and switched-table retention disabled. Existing policy values are preserved. Table defaults use a cutoff distance of 12 intervals and switched-table retention enabled.
 
 ## Preview automatic maintenance
 

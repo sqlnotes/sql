@@ -102,7 +102,7 @@ create or alter function z.fn_GetExpectedName
 returns nvarchar(128)
 ```
 
-Choose the object kind with `@Type`, supply its parent schema/table, and provide key columns or the referenced table where that kind requires them. The result is a name of up to 128 characters. Supported kinds include Index, UniqueKey, PrimaryKey, columnstore, ForeignKey, Default and XML indexes. An unsupported kind returns NULL; long generated names can truncate or collide.
+Choose the object kind with `@Type`, supply its parent schema/table, and provide key columns or the referenced table where that kind requires them. The result is a name of up to 128 characters. Accepted `@Type` values are `Index`, `UniqueKey`, `PrimaryKey`, `NONCLUSTERED COLUMNSTORE`, `CLUSTERED COLUMNSTORE`, `ForeignKey`, `Default`, `PRIMARY_XML`, `SECONDARY_XML_PATH`, `SECONDARY_XML_VALUE`, and `SECONDARY_XML_PROPERTY` (`ColumnStore` in the signature comment is shorthand and returns NULL). Any other value returns NULL; long generated names can truncate or collide.
 
 ## z.fn_GetFullErrorJson
 
@@ -265,6 +265,19 @@ returns table
 Accepts CR, LF and CRLF line endings. Empty or NULL input returns no rows; empty lines and trailing spaces are retained, including an empty final line after a trailing separator. Adjacent LF and CR characters produce an empty line between them. Supplementary Unicode characters are supported under `_SC` collations. Select with `order by Ordinal`; for more than 100 lines, add `option (maxrecursion 0)`.
 
 Formerly `z.fn_ReadLinesFromString`; update callers before deploying. System post removes the old name.
+
+## z.fn_IntToBase36
+
+Encodes a nonnegative `int` using `0–9` and lowercase `a–z`. Use the six-character form to preserve numeric order when sorting under a binary collation such as `Latin1_General_100_BIN2`.
+
+```sql
+select	z.fn_IntToBase36(36, 0) as Compact, -- 10
+		z.fn_IntToBase36(36, 1) as FixedLength; -- 000010
+```
+
+`z.fn_IntToBase36(@Number int, @IsFixedLength bit)` returns `varchar(6)`. Pass `1` to pad on the left with zeros or `0` to return the shortest form. Zero returns `000000` or `0`, respectively. A negative number or a NULL argument returns NULL.
+
+[Source](../../modules/1010%20Functions/z.fn_IntToBase36.sql)
 
 ## z.fn_FormatDurationMilliseconds
 
