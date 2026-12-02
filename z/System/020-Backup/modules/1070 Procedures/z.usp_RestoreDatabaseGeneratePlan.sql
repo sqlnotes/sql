@@ -21,7 +21,6 @@ create or alter procedure z.usp_RestoreDatabaseGeneratePlan
 	@ShowPlan bit = 0,
 	@DropConnections bit = 1,
 	@SourceFamilyGUID uniqueidentifier = null,
-	@Automatic bit = 0,
 	@Outcome varchar(20) = null output,
 	@ReachedLSN numeric(25,0) = null output
 )
@@ -103,11 +102,11 @@ begin
 		or @SourceFamilyGUID is null
 		throw 50000, 'RestoreDatabaseGeneratePlan requires the caller backup inventory and a source family.', 1;
 
-	select	* into #Files from #RestoreFiles;
 	select	* into #Backups from #RestoreBackups where FamilyGUID = @SourceFamilyGUID;
+	create clustered index IX_Backups_BackupID on #Backups (BackupID);
+	create index IX_Backups_Lookup on #Backups (BackupType, IsEligible, FirstFork, LastFork, LastLSN, FirstLSN) include (FileID, Position, BackupFinishDate, BackupSetGUID, CheckpointLSN, DifferentialBaseGUID, DifferentialBaseLSN, IsCopyOnly, BackupSize, DatabaseName);
 
 	select	@Family = @SourceFamilyGUID,
-			@ReadCount = (select count(*) from #Files where Inspected = 1),
 			@DatabaseID = db_id(@TargetDatabaseName);
 
 	select	top (1) @SourceName = DatabaseName
@@ -131,9 +130,6 @@ begin
 	select	@Continue = iif(@State = 1 or @IsStandby = 1, 1, 0),
 			@InitialDatabaseID = @DatabaseID, @InitialState = @State, @InitialStandby = @IsStandby;
 
-	if @Automatic = 1 and @DatabaseID is not null and @Continue = 0
-		throw 50000, 'Automatic restore cannot replace an existing destination.', 1;
-
 	if @Continue = 1
 	begin
 		select	@NativeFamily = family_guid, @NativeFork = recovery_fork_guid
@@ -141,7 +137,7 @@ begin
 		where database_id = @DatabaseID;
 		if @NativeFamily is null or @NativeFork is null
 		begin
-			if @Automatic = 1 or @ReplaceExisting = 0
+			if @ReplaceExisting = 0
 				throw 50000, 'Destination recovery identity is unavailable; automatic reinitialization is disabled.', 1;
 			select	@Continue = 0;
 		end
@@ -234,7 +230,7 @@ begin
 				@RequiredLSN = b.LastLSN, @Fork = b.LastFork, @Position = b.Position
 		from #FullRoutes r
 			inner join #Backups b on b.BackupID = r.BackupID
-			inner join #Files f on f.FileID = b.FileID
+			inner join #RestoreFiles f on f.FileID = b.FileID
 		order by r.EndLSN desc, r.NeedsDiff, b.BackupFinishDate desc, b.LastLSN desc, b.BackupSetGUID, f.Path, b.Position desc;
 
 		if @FullID is null
@@ -261,13 +257,13 @@ begin
 		order by file_id;
 
 		if exists (
-			select	1
-			from sys.master_files
-			where database_id = @DatabaseID
-				and type = 0
-				and redo_start_lsn is not null
-				and (redo_start_fork_guid is null or redo_start_fork_guid <> @Fork)
-		)
+						select	1
+						from sys.master_files
+						where database_id = @DatabaseID
+							and type = 0
+							and redo_start_lsn is not null
+							and (redo_start_fork_guid is null or redo_start_fork_guid <> @Fork)
+					)
 			throw 50000, 'The destination has inconsistent file recovery forks.', 1;
 
 		if @RequiredLSN is not null and @Fork is not null
@@ -303,24 +299,27 @@ begin
 		order by b.BackupFinishDate desc, b.Position desc;
 
 		-- Only absent native progress or an unproven differential base needs the latest restore record.
-		if @RequiredLSN is null or @Fork is null or (@BaseGUID is null and exists
-		(
-			select	1
-			from #Backups b
-				left join sys.master_files f on f.database_id = @DatabaseID and f.file_id = 1
-			where b.BackupType = 5
-				and b.IsEligible = 1
-				and b.FamilyGUID = @Family
-				and b.FirstFork = @Fork
-				and b.LastFork = @Fork
-				and b.LastLSN > @RequiredLSN
-				and (b.LastLSN > @LogEnd or @LogEnd is null)
-				and (
-					f.differential_base_guid is null
-					or f.differential_base_lsn is null
-					or (b.DifferentialBaseGUID = f.differential_base_guid and b.DifferentialBaseLSN = f.differential_base_lsn)
+		if @RequiredLSN is null or @Fork is null
+			or (
+					@BaseGUID is null
+					and exists (
+									select	1
+									from #Backups b
+										left join sys.master_files f on f.database_id = @DatabaseID and f.file_id = 1
+									where b.BackupType = 5
+										and b.IsEligible = 1
+										and b.FamilyGUID = @Family
+										and b.FirstFork = @Fork
+										and b.LastFork = @Fork
+										and b.LastLSN > @RequiredLSN
+										and (b.LastLSN > @LogEnd or @LogEnd is null)
+										and (
+											f.differential_base_guid is null
+											or f.differential_base_lsn is null
+											or (b.DifferentialBaseGUID = f.differential_base_guid and b.DifferentialBaseLSN = f.differential_base_lsn)
+										)
+								)
 				)
-		))
 		begin
 			select	top (1) @HistoryID = r.restore_history_id, @HistoryFamily = b.family_guid, @HistoryFork = b.last_recovery_fork_guid,
 					@HistoryLSN = b.last_lsn, @HistoryType = b.type,
@@ -334,16 +333,16 @@ begin
 
 			if @HistoryID is null or @HistoryFamily is null or @HistoryFamily <> @Family or @HistoryFork is null or @HistoryFork <> @NativeFork
 				or exists (
-					select	1
-					from msdb.dbo.restorehistory
-					where restore_history_id = @HistoryID
-						and (
-							restore_type is null or restore_type not in ('D', 'I', 'L')
-							or recovery is null or recovery <> 0
-							or stop_at is not null or stop_at_mark_name is not null or stop_before = 1
-							or restore_date is null or (@HistoryType <> 'D' and restore_date < @InitialCreateDate)
-						)
-				)
+								select	1
+								from msdb.dbo.restorehistory
+								where restore_history_id = @HistoryID
+									and (
+										restore_type is null or restore_type not in ('D', 'I', 'L')
+										or recovery is null or recovery <> 0
+										or stop_at is not null or stop_at_mark_name is not null or stop_before = 1
+										or restore_date is null or (@HistoryType <> 'D' and restore_date < @InitialCreateDate)
+									)
+							)
 			begin
 				if @RequiredLSN is null or @Fork is null
 					throw 50000, 'Native metadata is insufficient and compatible unrecovered restore history is unavailable.', 1;
@@ -432,14 +431,14 @@ begin
 		insert #MediaPlan (BackupID, BackupType, BackupFile, Position, FirstLSN, LastLSN, BackupSize, IsCopyOnly)
 			select	b.BackupID, 'FULL', f.Path, b.Position, b.FirstLSN, b.LastLSN, b.BackupSize, b.IsCopyOnly
 			from #Backups b
-				inner join #Files f on f.FileID = b.FileID
+				inner join #RestoreFiles f on f.FileID = b.FileID
 			where b.BackupID = @FullID;
 
 	if @DiffID is not null
 		insert #MediaPlan (BackupID, BackupType, BackupFile, Position, FirstLSN, LastLSN, BackupSize, IsCopyOnly)
 			select	b.BackupID, 'DIFF', f.Path, b.Position, b.FirstLSN, b.LastLSN, b.BackupSize, b.IsCopyOnly
 			from #Backups b
-				inner join #Files f on f.FileID = b.FileID
+				inner join #RestoreFiles f on f.FileID = b.FileID
 			where b.BackupID = @DiffID;
 
 	while exists (select 1 from #Backups where BackupType = 2 and IsEligible = 1 and FirstFork = @Fork and LastFork = @Fork and LastLSN > @RequiredLSN)
@@ -447,7 +446,7 @@ begin
 		select	@NextID = null;
 		select	top (1) @NextID = b.BackupID, @NextLSN = b.LastLSN
 		from #Backups b
-			inner join #Files f on f.FileID = b.FileID
+			inner join #RestoreFiles f on f.FileID = b.FileID
 		where b.BackupType = 2
 			and b.IsEligible = 1
 			and b.FirstFork = @Fork
@@ -462,7 +461,7 @@ begin
 		insert #MediaPlan (BackupID, BackupType, BackupFile, Position, FirstLSN, LastLSN, BackupSize, IsCopyOnly)
 			select	b.BackupID, 'LOG', f.Path, b.Position, b.FirstLSN, b.LastLSN, b.BackupSize, b.IsCopyOnly
 			from #Backups b
-				inner join #Files f on f.FileID = b.FileID
+				inner join #RestoreFiles f on f.FileID = b.FileID
 			where b.BackupID = @NextID;
 		select	@RequiredLSN = @NextLSN;
 	end;
@@ -512,11 +511,11 @@ begin
 	begin
 		exec z.usp_ReadBackupFileList @BackupFile = @FullBackupPath, @Position = @Position, @FileListJson = @FileListJson output, @ReturnResult = 0;
 		if exists (
-			select	1
-			from z.fn_DecodeBackupFileList(@FileListJson)
-			where Type is null or Type not in ('D', 'L') or IsPresent = 0
-				or LogicalName is null or FileID is null or UniqueID is null or PhysicalName is null or DropLSN > 0
-		)
+						select	1
+						from z.fn_DecodeBackupFileList(@FileListJson)
+						where Type is null or Type not in ('D', 'L') or IsPresent = 0
+							or LogicalName is null or FileID is null or UniqueID is null or PhysicalName is null or DropLSN > 0
+					)
 			throw 50000, 'Only complete ROWS and LOG file layouts are supported; FILESTREAM and partial layouts require an explicit restore.', 1;
 
 		insert #FileMap (FileID, LogicalName, Type, UniqueID, OriginalPath, AddedOrdinal, SourceDatabaseName)
@@ -560,29 +559,29 @@ begin
 			from z.fn_DecodeBackupFileList(@FileListJson);
 
 		if exists (
-			select	1
-			from #StepFiles
-			where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
-				or UniqueID is null or PhysicalName is null or IsPresent = 0 or DropLSN > 0
-		)
+						select	1
+						from #StepFiles
+						where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
+							or UniqueID is null or PhysicalName is null or IsPresent = 0 or DropLSN > 0
+					)
 			or exists (select 1 from #StepFiles group by FileID having count(*) > 1)
 			or exists (select 1 from #StepFiles group by LogicalName having count(*) > 1)
 			or exists (select 1 from #StepFiles group by UniqueID having count(*) > 1)
 			throw 50000, 'A pending differential or log has incomplete, removed, reused or unsupported file metadata.', 1;
 
 		if exists (
-			select	1
-			from #StepFiles l
-				inner join #FileMap m on m.FileID = l.FileID or m.LogicalName = l.LogicalName or m.UniqueID = l.UniqueID
-			where m.FileID <> l.FileID or m.LogicalName <> l.LogicalName or m.UniqueID <> l.UniqueID or m.Type <> l.Type
-		)
+						select	1
+						from #StepFiles l
+							inner join #FileMap m on m.FileID = l.FileID or m.LogicalName = l.LogicalName or m.UniqueID = l.UniqueID
+						where m.FileID <> l.FileID or m.LogicalName <> l.LogicalName or m.UniqueID <> l.UniqueID or m.Type <> l.Type
+					)
 			throw 50000, 'A pending differential or log reuses or changes an existing file identity.', 1;
 
 		if exists (
-			select	1
-			from #FileMap m
-			where not exists (select 1 from #StepFiles l where l.FileID = m.FileID and l.UniqueID = m.UniqueID and l.LogicalName = m.LogicalName and l.Type = m.Type)
-		)
+						select	1
+						from #FileMap m
+						where not exists (select 1 from #StepFiles l where l.FileID = m.FileID and l.UniqueID = m.UniqueID and l.LogicalName = m.LogicalName and l.Type = m.Type)
+					)
 			throw 50000, 'The differential removes a mapped file; use an explicit restore sequence.', 1;
 
 		insert #FileMap (FileID, LogicalName, Type, UniqueID, OriginalPath, AddedOrdinal, SourceDatabaseName)
@@ -613,27 +612,27 @@ begin
 			from z.fn_DecodeBackupFileList(@FileListJson);
 
 		if not exists (
-			select	1
-			from #LastLogFiles
-			where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
-				or UniqueID is null or PhysicalName is null or DropLSN > 0
-		)
+							select	1
+							from #LastLogFiles
+							where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
+								or UniqueID is null or PhysicalName is null or DropLSN > 0
+						)
 			and not exists (select 1 from #LastLogFiles group by FileID having count(*) > 1)
 			and not exists (select 1 from #LastLogFiles group by LogicalName having count(*) > 1)
 			and not exists (select 1 from #LastLogFiles group by UniqueID having count(*) > 1)
 			and (select count(*) from #LastLogFiles) = (select count(*) from #FileMap)
 			and not exists (
-				select	1
-				from #LastLogFiles l
-				where not exists (
-					select	1
-					from #FileMap m
-					where m.FileID = l.FileID
-						and m.LogicalName = l.LogicalName
-						and m.Type = l.Type
-						and m.UniqueID = l.UniqueID
-				)
-			)
+								select	1
+								from #LastLogFiles l
+								where not exists (
+														select	1
+														from #FileMap m
+														where m.FileID = l.FileID
+															and m.LogicalName = l.LogicalName
+															and m.Type = l.Type
+															and m.UniqueID = l.UniqueID
+													)
+							)
 			select	@SkipLogScan = 1;
 	end;
 
@@ -663,30 +662,30 @@ begin
 			end;
 
 			if exists (
-				select	1
-				from #StepFiles
-				where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
-					or UniqueID is null or PhysicalName is null or DropLSN > 0
-			)
+							select	1
+							from #StepFiles
+							where FileID is null or LogicalName is null or Type is null or Type not in ('D', 'L')
+								or UniqueID is null or PhysicalName is null or DropLSN > 0
+						)
 				or exists (select 1 from #StepFiles group by FileID having count(*) > 1)
 				or exists (select 1 from #StepFiles group by LogicalName having count(*) > 1)
 				or exists (select 1 from #StepFiles group by UniqueID having count(*) > 1)
 				throw 50000, 'A pending differential or log has incomplete, removed, reused or unsupported file metadata.', 1;
 
 			if exists (
-				select	1
-				from #StepFiles l
-					inner join #FileMap m on m.FileID = l.FileID or m.LogicalName = l.LogicalName or m.UniqueID = l.UniqueID
-				where m.FileID <> l.FileID or m.LogicalName <> l.LogicalName or m.UniqueID <> l.UniqueID or m.Type <> l.Type
-			)
+							select	1
+							from #StepFiles l
+								inner join #FileMap m on m.FileID = l.FileID or m.LogicalName = l.LogicalName or m.UniqueID = l.UniqueID
+							where m.FileID <> l.FileID or m.LogicalName <> l.LogicalName or m.UniqueID <> l.UniqueID or m.Type <> l.Type
+						)
 				throw 50000, 'A pending differential or log reuses or changes an existing file identity.', 1;
 
 			if exists (
-				select	1
-				from #StepFiles l
-				where not exists (select 1 from #FileMap m where m.FileID = l.FileID)
-					and (l.CreateLSN is null or l.CreateLSN < @StepFirstLSN or l.CreateLSN >= @StepLastLSN)
-			)
+							select	1
+							from #StepFiles l
+							where not exists (select 1 from #FileMap m where m.FileID = l.FileID)
+								and (l.CreateLSN is null or l.CreateLSN < @StepFirstLSN or l.CreateLSN >= @StepLastLSN)
+						)
 				throw 50000, 'A new log file must be created within that transaction-log backup interval to use MOVE.', 1;
 
 			insert #FileMap (FileID, LogicalName, Type, UniqueID, OriginalPath, AddedOrdinal, SourceDatabaseName)
@@ -748,30 +747,30 @@ begin
 		throw 50000, 'A destination file mapping is incomplete.', 1;
 	if exists (select 1 from #FileMap group by NormalizedPath having count(*) > 1)
 		throw 50000, 'Multiple files resolve to the same destination path.', 1;
-	if exists (select 1 from #FileMap m inner join #Files f on f.NormalizedPath = m.NormalizedPath)
+	if exists (select 1 from #FileMap m inner join #RestoreFiles f on f.NormalizedPathHash = hashbytes('SHA2_256', m.NormalizedPath) and f.NormalizedPath = m.NormalizedPath)
 		throw 50000, 'A destination database file collides with an input backup file.', 1;
 	if exists (
-		select	1
-		from #FileMap m
-			inner join sys.master_files f
-				on m.NormalizedPath = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
-		where @DatabaseID is null or f.database_id <> @DatabaseID
-	)
+					select	1
+					from #FileMap m
+						inner join sys.master_files f
+							on m.NormalizedPath = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
+					where @DatabaseID is null or f.database_id <> @DatabaseID
+				)
 		throw 50000, 'A destination file belongs to another database.', 1;
 	if exists (
-		select	1
-		from #FileMap m
-			cross apply sys.dm_os_file_exists(m.DestinationPath) e
-		where (@Continue = 0 or m.AddedOrdinal > 0)
-			and (e.file_exists = 1 or e.file_is_a_directory = 1)
-			and not exists (
-				select	1
-				from sys.master_files f
-				where f.database_id = @DatabaseID
-					and (@Continue = 0 or (f.file_id = m.FileID and f.file_guid = m.UniqueID))
-					and m.NormalizedPath = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
-			)
-	)
+					select	1
+					from #FileMap m
+						cross apply sys.dm_os_file_exists(m.DestinationPath) e
+					where (@Continue = 0 or m.AddedOrdinal > 0)
+						and (e.file_exists = 1 or e.file_is_a_directory = 1)
+						and not exists (
+											select	1
+											from sys.master_files f
+											where f.database_id = @DatabaseID
+												and (@Continue = 0 or (f.file_id = m.FileID and f.file_guid = m.UniqueID))
+												and m.NormalizedPath = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
+										)
+				)
 		throw 50000, 'A destination path already exists outside the destination database; overwrite refused.', 1;
 
 	if @RecoveryType = 'STANDBY' and (isnull(@IsStandby, 0) = 0 or exists (select 1 from #MediaPlan))
@@ -793,12 +792,12 @@ begin
 
 		select	@StandbyNormalized = iif(@IsLinux = 1, @StandbyFile, lower(replace(@StandbyFile, N'/', N'\')));
 		if exists (
-			select	1
-			from sys.master_files f
-			where @StandbyNormalized collate Latin1_General_100_BIN2 = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
-		)
+						select	1
+						from sys.master_files f
+						where @StandbyNormalized collate Latin1_General_100_BIN2 = iif(@IsLinux = 1, f.physical_name, lower(replace(f.physical_name, N'/', N'\'))) collate Latin1_General_100_BIN2
+					)
 			or exists (select 1 from #FileMap where NormalizedPath = @StandbyNormalized collate Latin1_General_100_BIN2)
-			or exists (select 1 from #Files where NormalizedPath = @StandbyNormalized collate Latin1_General_100_BIN2)
+			or exists (select 1 from #RestoreFiles where NormalizedPathHash = hashbytes('SHA2_256', @StandbyNormalized) and NormalizedPath = @StandbyNormalized collate Latin1_General_100_BIN2)
 			throw 50000, 'The standby path collides with a database or backup file.', 1;
 
 		if exists (select 1 from sys.dm_os_file_exists(@StandbyFile) where file_is_a_directory = 1 or file_exists = 1)
@@ -907,13 +906,14 @@ begin
 
 	if @ShowPlan = 1
 	begin
+		select	@ReadCount = count(*) from #RestoreFiles where Inspected = 1;
 		select	* from #Plan order by Ordinal;
 		select	FileID, LogicalName, Type, OriginalPath, DestinationPath, @StandbyFile StandbyFile, AddedOrdinal, @TargetDatabaseName DatabaseName
 		from #FileMap
 		order by AddedOrdinal, FileID;
 		select	@SourceName SourceDatabaseName, @Family SourceFamilyGUID,
-				iif(exists (select 1 from #Files where Prefix is null), 'HEADER', 'FILENAME') DiscoveryMode,
-				(select count(*) from #Files) FilesDiscovered, @ReadCount HeadersRead;
+				iif(exists (select 1 from #RestoreFiles where Prefix is null), 'HEADER', 'FILENAME') DiscoveryMode,
+				(select count(*) from #RestoreFiles) FilesDiscovered, @ReadCount HeadersRead;
 		return;
 	end;
 end;

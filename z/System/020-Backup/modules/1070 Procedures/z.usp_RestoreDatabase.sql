@@ -53,7 +53,6 @@ begin
 		throw 50000, '@Threads must be positive.', 1;
 
 	declare	@IsLinux bit = z.fn_IsLinux(), @IsFolder bit = 0, @FileExists bit, @IsUrl bit,
-			@Automatic bit = iif(@TargetDatabaseName is null, 1, 0),
 			@HasIncludeFilter bit = 0, @HasExcludeFilter bit = 0,
 			@GroupID int, @GroupPrefix nvarchar(4000), @GroupPriority tinyint, @GroupReadAny bit,
 			@DiscoveryPass bit = 0, @DiscoveryRoute int, @DiscoveryLSN numeric(25,0), @DiscoveryEnd numeric(25,0),
@@ -112,20 +111,20 @@ begin
 					and datalength(trim(s.value)) <= 256;
 	end;
 
-	if @Automatic = 0
+	if @TargetDatabaseName is not null
 	begin
-		if @TargetDatabaseName collate Latin1_General_100_CI_AS in (N'master', N'model', N'msdb', N'tempdb', N'distribution')
+		if @TargetDatabaseName in (N'master', N'model', N'msdb', N'tempdb', N'distribution') 
 			or db_id(@TargetDatabaseName) <= 4
-			or @TargetDatabaseName = db_name()
-			or exists (select 1 from #DistributorDatabases where DatabaseName = @TargetDatabaseName)
+			or @TargetDatabaseName = db_name() or exists (select 1 from #DistributorDatabases where DatabaseName = @TargetDatabaseName)
 			throw 50000, 'System databases, replication distribution databases and the database hosting this procedure cannot be restore targets.', 1;
 
-		if @HasExcludeFilter = 1 and exists (
-			select	1
-			from #ExcludeDatabases e
-			where e.DatabaseName = @TargetDatabaseName
-				and (e.ExactBytes is null or datalength(@TargetDatabaseName) = e.ExactBytes)
-		)
+		if @HasExcludeFilter = 1 
+			and exists (
+							select	1
+							from #ExcludeDatabases e
+							where e.DatabaseName = @TargetDatabaseName
+								and (e.ExactBytes is null or datalength(@TargetDatabaseName) = e.ExactBytes)
+						)
 			throw 50000, 'The requested destination database is excluded by @ExcludedDatabases.', 1;
 
 		select	@DatabaseID = db_id(@TargetDatabaseName),
@@ -173,7 +172,7 @@ begin
 			throw 50000, 'BackupPath does not identify an accessible file or folder.', 1;
 	end;
 
-	create table #RestoreFiles(FileID int identity(1,1) not null primary key, Path nvarchar(4000) collate Latin1_General_100_BIN2 not null, NormalizedPath nvarchar(4000) collate Latin1_General_100_BIN2, FileName nvarchar(4000) collate database_default, Prefix nvarchar(4000) collate database_default, SourceServerName nvarchar(128) collate database_default, SourceInstanceName nvarchar(128) collate database_default, DatabaseName nvarchar(128) collate database_default, BackupTime datetime2(7), BackupType smallint, Inspected bit not null default 0, LabelChecked bit not null default 0, ReadError nvarchar(2048) collate database_default);
+	create table #RestoreFiles(FileID int identity(1,1) not null primary key, GroupID int, Path nvarchar(4000) collate Latin1_General_100_BIN2 not null, NormalizedPath nvarchar(4000) collate Latin1_General_100_BIN2, NormalizedPathHash varbinary(32), FileName nvarchar(4000) collate database_default, Prefix nvarchar(4000) collate database_default, SourceServerName nvarchar(128) collate database_default, SourceInstanceName nvarchar(128) collate database_default, DatabaseName nvarchar(128) collate database_default, BackupTime datetime2(7), BackupType smallint, Inspected bit not null default 0, LabelChecked bit not null default 0, ReadError nvarchar(2048) collate database_default);
 
 	if @IsFolder = 1
 		insert into #RestoreFiles (Path)
@@ -189,7 +188,8 @@ begin
 
 	update #RestoreFiles
 		set FileName = right(replace(Path, N'\', N'/'), charindex(N'/', reverse(replace(Path, N'\', N'/')) + N'/') - 1),
-			NormalizedPath = iif(@IsLinux = 1, Path, lower(replace(Path, N'/', N'\')));
+			NormalizedPath = iif(@IsLinux = 1, Path, lower(replace(Path, N'/', N'\'))),
+			NormalizedPathHash = hashbytes('SHA2_256', convert(nvarchar(4000), iif(@IsLinux = 1, Path, lower(replace(Path, N'/', N'\')))));
 
 	update f
 		set Prefix = n.Prefix,
@@ -203,6 +203,7 @@ begin
 
 	-- Shared tables consumed by target planning and execution.
 	create table #RestoreBackups(BackupID int identity(1,1) not null, FileID int not null, Position int not null, BackupType smallint not null, DatabaseName nvarchar(128) collate database_default, FamilyGUID uniqueidentifier, FirstFork uniqueidentifier, LastFork uniqueidentifier, ForkPointLSN numeric(25,0), FirstLSN numeric(25,0), LastLSN numeric(25,0), BackupSize numeric(20,0), BackupFinishDate datetime, BackupSetGUID uniqueidentifier, SoftwareVersionMajor int, IsDamaged bit, IsSnapshot bit, HasIncompleteMetaData bit, CheckpointLSN numeric(25,0), DifferentialBaseLSN numeric(25,0), DifferentialBaseGUID uniqueidentifier, IsCopyOnly bit, IsEligible bit not null default 0, primary key (FileID, BackupID));
+	create index IX_RestoreBackups_FamilyGUID on #RestoreBackups (FamilyGUID, IsEligible, BackupType, LastFork, FirstLSN, LastLSN) include (FirstFork, BackupFinishDate, Position, BackupSetGUID, CheckpointLSN, DifferentialBaseGUID, DifferentialBaseLSN, IsCopyOnly, DatabaseName);
 	create table #RestorePlannedPaths (DatabaseName nvarchar(128) collate database_default not null, Path nvarchar(4000) collate Latin1_General_100_BIN2 not null);
 	create table #RestorePlan(Ordinal int not null, DatabaseName nvarchar(128) collate database_default not null, IsContinuation bit not null, BackupType varchar(10) collate database_default not null, BackupFile nvarchar(4000) collate database_default, Position int, FirstLSN numeric(25,0), LastLSN numeric(25,0), IsCopyOnly bit, Command nvarchar(max) collate database_default not null, primary key (DatabaseName, Ordinal));
 	create table #RestoreTargetState(DatabaseName nvarchar(128) collate database_default not null primary key, FamilyGUID uniqueidentifier, InitialDatabaseID int, InitialState tinyint, InitialStandby bit, InitialCreateDate datetime, RecoveryType varchar(10) collate database_default, StandbyFile nvarchar(4000) collate database_default, TotalBackupSize numeric(20,0) not null default 0);
@@ -227,14 +228,14 @@ begin
 		-- Pre-skip by @Databases unless continuing an explicit renamed target whose destination name itself matched @Databases.
 		if @HasIncludeFilter = 1
 			and (
-				@Automatic = 1
+				@TargetDatabaseName is null
 				or @Continue = 0
 				or not exists (
-					select	1
-					from #IncludeDatabases fi
-					where fi.DatabaseName = @TargetDatabaseName
-						and (fi.ExactBytes is null or datalength(@TargetDatabaseName) = fi.ExactBytes)
-				)
+									select	1
+									from #IncludeDatabases fi
+									where fi.DatabaseName = @TargetDatabaseName
+										and (fi.ExactBytes is null or datalength(@TargetDatabaseName) = fi.ExactBytes)
+								)
 			)
 			insert into #PreSkipFiles (FileID, DatabaseName, Reason)
 				select	f.FileID, f.DatabaseName, N'Excluded by @Databases filter.'
@@ -242,11 +243,11 @@ begin
 				where f.Prefix is not null
 					and not exists (select 1 from #PreSkipFiles p where p.FileID = f.FileID)
 					and not exists (
-						select	1
-						from #IncludeDatabases fi
-						where (fi.DatabaseName = f.DatabaseName and (fi.ExactBytes is null or datalength(f.DatabaseName) = fi.ExactBytes))
-							or fi.StandardizedName = f.DatabaseName
-					);
+										select	1
+										from #IncludeDatabases fi
+										where (fi.DatabaseName = f.DatabaseName and (fi.ExactBytes is null or datalength(f.DatabaseName) = fi.ExactBytes))
+											or fi.StandardizedName = f.DatabaseName
+									);
 
 		if @HasExcludeFilter = 1
 			insert into #PreSkipFiles (FileID, DatabaseName, Reason)
@@ -255,14 +256,23 @@ begin
 				where f.Prefix is not null
 					and not exists (select 1 from #PreSkipFiles p where p.FileID = f.FileID)
 					and exists (
-						select	1
-						from #ExcludeDatabases fe
-						where fe.DatabaseName = fe.StandardizedName
-							and fe.DatabaseName = f.DatabaseName
-							and (fe.ExactBytes is null or datalength(f.DatabaseName) = fe.ExactBytes)
-					);
+									select	1
+									from #ExcludeDatabases fe
+									where fe.DatabaseName = fe.StandardizedName
+										and fe.DatabaseName = f.DatabaseName
+										and (fe.ExactBytes is null or datalength(f.DatabaseName) = fe.ExactBytes)
+								);
 
-		if @Automatic = 1
+		if @TargetDatabaseName is null
+		begin
+			create table #OnlineDatabases (DatabaseName nvarchar(128) collate database_default not null primary key);
+			insert into #OnlineDatabases (DatabaseName)
+				select	d.name
+				from sys.databases d
+				where d.state <> 1
+					and d.is_in_standby = 0
+					and d.name = z.fn_StandardizeFileName(d.name);
+
 			insert into #PreSkipFiles (FileID, DatabaseName, Reason)
 				select	f.FileID, f.DatabaseName,
 						iif(f.DatabaseName = db_name(),
@@ -273,15 +283,9 @@ begin
 					and not exists (select 1 from #PreSkipFiles p where p.FileID = f.FileID)
 					and (
 						f.DatabaseName = db_name()
-						or exists (
-							select	1
-							from sys.databases d
-							where d.name collate database_default = f.DatabaseName
-								and d.name = z.fn_StandardizeFileName(d.name)
-								and d.state <> 1
-								and d.is_in_standby = 0
-						)
+						or exists (select 1 from #OnlineDatabases d where d.DatabaseName = f.DatabaseName)
 					);
+		end;
 
 		if exists (select 1 from #PreSkipFiles)
 		begin
@@ -308,7 +312,16 @@ begin
 		select	null, null, 2
 		where exists (select 1 from #RestoreFiles where Prefix is null and Inspected = 0);
 
-	if @IsFolder = 1 and @Automatic = 0
+	update f
+		set GroupID = g.GroupID
+	from #RestoreFiles f
+		inner join #DiscoveryGroups g on f.Prefix = g.Prefix or (f.Prefix is null and g.Prefix is null)
+	where f.Inspected = 0;
+
+	create index IX_RestoreFiles_GroupID_Inspected_BackupTime on #RestoreFiles (GroupID, Inspected, BackupTime desc, FileID) include (Path);
+	create index IX_RestoreFiles_NormalizedPathHash on #RestoreFiles (NormalizedPathHash) include (NormalizedPath);
+
+	if @IsFolder = 1 and @TargetDatabaseName is not null
 	begin
 		if @Continue = 1 and @SourceFamily is not null and (select count(*) from #DiscoveryGroups where Prefix is not null) > 1
 		begin
@@ -332,20 +345,7 @@ begin
 	end;
 
 	-- 2c. Inspect files newest-first per group with cached per-family state and lazy route evaluation.
-	create table #FamilyState
-	(
-		FamilyGUID uniqueidentifier not null primary key,
-		DatabaseName nvarchar(128) collate database_default,
-		Fork uniqueidentifier,
-		NativeLSN numeric(25,0),
-		NativeFork uniqueidentifier,
-		NativeBaseGUID uniqueidentifier,
-		NativeBaseLSN numeric(25,0),
-		SkipSource bit not null default 0,
-		FirstGroupID int not null,
-		MultiGroup bit not null default 0,
-		IsComplete bit not null default 0
-	);
+	create table #FamilyState(FamilyGUID uniqueidentifier not null primary key, DatabaseName nvarchar(128) collate database_default, Fork uniqueidentifier, NativeLSN numeric(25,0), NativeFork uniqueidentifier, NativeBaseGUID uniqueidentifier, NativeBaseLSN numeric(25,0), SkipSource bit not null default 0, FirstGroupID int not null, MultiGroup bit not null default 0, IsComplete bit not null default 0);
 	create table #GroupFamilies (FamilyGUID uniqueidentifier not null primary key, EndLSN numeric(25,0));
 	create table #DiscoveryRoutes (RouteID int identity(1,1) not null primary key, FamilyGUID uniqueidentifier, Fork uniqueidentifier, ReachedLSN numeric(25,0), BaseGUID uniqueidentifier, BaseLSN numeric(25,0), CanDiff bit not null, Processed bit not null default 0);
 
@@ -359,16 +359,16 @@ begin
 				set Processed = 0
 			from #DiscoveryGroups g
 			where g.Prefix is not null
-				and exists (select 1 from #RestoreFiles f where f.Prefix = g.Prefix and f.Inspected = 0)
+				and exists (select 1 from #RestoreFiles f where f.GroupID = g.GroupID and f.Inspected = 0)
 				and exists (
-					select	1
-					from #RestoreBackups b
-						inner join #RestoreFiles f on f.FileID = b.FileID
-						inner join #FamilyState fs on fs.FamilyGUID = b.FamilyGUID
-					where f.Prefix = g.Prefix
-						and b.IsEligible = 1
-						and fs.MultiGroup = 1
-				);
+								select	1
+								from #RestoreBackups b
+									inner join #RestoreFiles f on f.FileID = b.FileID
+									inner join #FamilyState fs on fs.FamilyGUID = b.FamilyGUID
+								where f.GroupID = g.GroupID
+									and b.IsEligible = 1
+									and fs.MultiGroup = 1
+							);
 			if @@rowcount = 0
 				break;
 		end;
@@ -391,54 +391,54 @@ begin
 					select	distinct b.FamilyGUID
 					from #RestoreBackups b
 						inner join #RestoreFiles f on f.FileID = b.FileID
-					where f.Prefix = @GroupPrefix
+					where f.GroupID = @GroupID
 						and b.IsEligible = 1;
 
 				if exists (select 1 from #GroupFamilies)
 				begin
 					-- All families in this group are skipped (e.g., wrong continuation family or automatic ONLINE target).
 					if not exists (
-						select	1
-						from #GroupFamilies gf
-							inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
-						where fs.SkipSource = 0
-					)
+										select	1
+										from #GroupFamilies gf
+											inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
+										where fs.SkipSource = 0
+									)
 						break;
 
 					-- Skip expensive route walks until every non-skipped family has a potential chain anchor.
 					if not exists (
-						select	1
-						from #GroupFamilies gf
-							inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
-						where fs.SkipSource = 0
-							and (
-								(
-									fs.NativeFork is null
-									and not exists (
 										select	1
-										from #RestoreBackups b
-										where b.FamilyGUID = fs.FamilyGUID
-											and b.BackupType = 1
-											and b.IsEligible = 1
-									)
-								)
-								or (
-									fs.NativeFork is not null
-									and fs.NativeLSN is not null
-									and not exists (
-										select	1
-										from #RestoreBackups b
-										where b.FamilyGUID = fs.FamilyGUID
-											and b.LastFork = fs.NativeFork
-											and b.IsEligible = 1
+										from #GroupFamilies gf
+											inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
+										where fs.SkipSource = 0
 											and (
-												b.LastLSN <= fs.NativeLSN
-												or (b.BackupType = 2 and b.FirstFork = fs.NativeFork and b.FirstLSN <= fs.NativeLSN)
+												(
+													fs.NativeFork is null
+													and not exists (
+																		select	1
+																		from #RestoreBackups b
+																		where b.FamilyGUID = fs.FamilyGUID
+																			and b.BackupType = 1
+																			and b.IsEligible = 1
+																	)
+												)
+												or (
+													fs.NativeFork is not null
+													and fs.NativeLSN is not null
+													and not exists (
+																		select	1
+																		from #RestoreBackups b
+																		where b.FamilyGUID = fs.FamilyGUID
+																			and b.LastFork = fs.NativeFork
+																			and b.IsEligible = 1
+																			and (
+																				b.LastLSN <= fs.NativeLSN
+																				or (b.BackupType = 2 and b.FirstFork = fs.NativeFork and b.FirstLSN <= fs.NativeLSN)
+																			)
+																	)
+												)
 											)
 									)
-								)
-							)
-					)
 					begin
 						-- Refresh active recovery fork from the newest eligible FULL when initializing.
 						update fs
@@ -487,46 +487,46 @@ begin
 											and b.DifferentialBaseLSN = fs.NativeBaseLSN
 											and (
 												not exists (
-													select	1
-													from #RestoreBackups x
-													where x.FamilyGUID = fs.FamilyGUID
-														and x.LastFork = fs.NativeFork
-														and x.IsEligible = 1
-														and x.LastLSN <= fs.NativeLSN
-												)
+																select	1
+																from #RestoreBackups x
+																where x.FamilyGUID = fs.FamilyGUID
+																	and x.LastFork = fs.NativeFork
+																	and x.IsEligible = 1
+																	and x.LastLSN <= fs.NativeLSN
+															)
 												or exists (
-													select	1
-													from #RestoreBackups x
-													where x.FamilyGUID = fs.FamilyGUID
-														and x.BackupType = 1
-														and x.IsEligible = 1
-														and x.FirstFork = fs.NativeFork
-														and x.LastFork = fs.NativeFork
-														and x.LastLSN = fs.NativeLSN
-														and x.BackupSetGUID = fs.NativeBaseGUID
-														and x.CheckpointLSN = fs.NativeBaseLSN
-														and x.IsCopyOnly = 0
-												)
+																select	1
+																from #RestoreBackups x
+																where x.FamilyGUID = fs.FamilyGUID
+																	and x.BackupType = 1
+																	and x.IsEligible = 1
+																	and x.FirstFork = fs.NativeFork
+																	and x.LastFork = fs.NativeFork
+																	and x.LastLSN = fs.NativeLSN
+																	and x.BackupSetGUID = fs.NativeBaseGUID
+																	and x.CheckpointLSN = fs.NativeBaseLSN
+																	and x.IsCopyOnly = 0
+															)
 												or exists (
-													select	1
-													from sys.databases d
-														cross apply (
-															select	top (1) rh.restore_type, rh.recovery, rh.stop_at, rh.stop_at_mark_name, rh.stop_before, bs.type, bs.last_lsn, bs.is_copy_only
-															from msdb.dbo.restorehistory rh
-																inner join msdb.dbo.backupset bs on bs.backup_set_id = rh.backup_set_id
-															where rh.destination_database_name = d.name
-															order by rh.restore_history_id desc
-														) h
-													where d.name collate database_default = coalesce(@TargetDatabaseName, fs.DatabaseName)
-														and h.restore_type = 'D'
-														and h.type = 'D'
-														and h.recovery = 0
-														and h.stop_at is null
-														and h.stop_at_mark_name is null
-														and isnull(h.stop_before, 0) = 0
-														and isnull(h.is_copy_only, 1) = 0
-														and h.last_lsn = fs.NativeLSN
-												)
+																select	1
+																from sys.databases d
+																	cross apply (
+																		select	top (1) rh.restore_type, rh.recovery, rh.stop_at, rh.stop_at_mark_name, rh.stop_before, bs.type, bs.last_lsn, bs.is_copy_only
+																		from msdb.dbo.restorehistory rh
+																			inner join msdb.dbo.backupset bs on bs.backup_set_id = rh.backup_set_id
+																		where rh.destination_database_name = d.name
+																		order by rh.restore_history_id desc
+																	) h
+																where d.name collate database_default = coalesce(@TargetDatabaseName, fs.DatabaseName)
+																	and h.restore_type = 'D'
+																	and h.type = 'D'
+																	and h.recovery = 0
+																	and h.stop_at is null
+																	and h.stop_at_mark_name is null
+																	and isnull(h.stop_before, 0) = 0
+																	and isnull(h.is_copy_only, 1) = 0
+																	and h.last_lsn = fs.NativeLSN
+															)
 											)
 										)
 									)
@@ -607,23 +607,23 @@ begin
 						update fs
 							set IsComplete = iif(
 								exists (
-									select	1
-									from #DiscoveryRoutes r
-									where r.FamilyGUID = fs.FamilyGUID
-										and r.Fork = fs.Fork
-										and r.ReachedLSN >= gf.EndLSN
-								), 1, 0)
+											select	1
+											from #DiscoveryRoutes r
+											where r.FamilyGUID = fs.FamilyGUID
+												and r.Fork = fs.Fork
+												and r.ReachedLSN >= gf.EndLSN
+										), 1, 0)
 						from #FamilyState fs
 							inner join #GroupFamilies gf on gf.FamilyGUID = fs.FamilyGUID
 						where fs.SkipSource = 0;
 
 						if not exists (
-							select	1
-							from #GroupFamilies gf
-								inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
-							where fs.SkipSource = 0
-								and fs.IsComplete = 0
-						)
+											select	1
+											from #GroupFamilies gf
+												inner join #FamilyState fs on fs.FamilyGUID = gf.FamilyGUID
+											where fs.SkipSource = 0
+												and fs.IsComplete = 0
+										)
 							break;
 					end;
 				end;
@@ -632,8 +632,8 @@ begin
 			select	@FileID = null;
 			select	top (1) @FileID = FileID, @Path = Path
 			from #RestoreFiles
-			where Inspected = 0
-				and (Prefix = @GroupPrefix or (Prefix is null and @GroupPrefix is null))
+			where GroupID = @GroupID
+				and Inspected = 0
 			order by BackupTime desc, Path desc;
 			if @FileID is null
 				break;
@@ -652,29 +652,29 @@ begin
 					throw 50000, 'The input file contains no readable backup sets.', 1;
 
 				if not exists (
-					select	1
-					from #RestoreBackups b
-					where b.FileID = @FileID
-						and (
-							b.DatabaseName is null
-							or (
-								b.DatabaseName collate Latin1_General_100_CI_AS not in (N'master', N'model', N'msdb', N'tempdb', N'distribution')
-								and not exists (select 1 from #DistributorDatabases d where d.DatabaseName = b.DatabaseName)
-							)
-						)
-				)
+									select	1
+									from #RestoreBackups b
+									where b.FileID = @FileID
+										and (
+											b.DatabaseName is null
+											or (
+												b.DatabaseName collate Latin1_General_100_CI_AS not in (N'master', N'model', N'msdb', N'tempdb', N'distribution')
+												and not exists (select 1 from #DistributorDatabases d where d.DatabaseName = b.DatabaseName)
+											)
+										)
+								)
 				begin
 					insert into #Outcomes (SourceDatabaseName, SourceFamilyGUID, Status, ErrorMessage)
 						select	distinct b.DatabaseName, b.FamilyGUID, 'Skipped', N'System and replication distribution database sources are excluded.'
 						from #RestoreBackups b
 						where b.FileID = @FileID
 							and not exists (
-								select	1
-								from #Outcomes o
-								where o.Status = 'Skipped'
-									and o.SourceDatabaseName = b.DatabaseName
-									and (o.SourceFamilyGUID = b.FamilyGUID or (o.SourceFamilyGUID is null and b.FamilyGUID is null))
-							);
+												select	1
+												from #Outcomes o
+												where o.Status = 'Skipped'
+													and o.SourceDatabaseName = b.DatabaseName
+													and (o.SourceFamilyGUID = b.FamilyGUID or (o.SourceFamilyGUID is null and b.FamilyGUID is null))
+											);
 					delete #RestoreBackups where FileID = @FileID;
 				end
 				else
@@ -724,8 +724,8 @@ begin
 							select	nf.FamilyGUID, nf.DatabaseName, coalesce(r.recovery_fork_guid, nf.LastFork),
 									n.RedoLSN, r.recovery_fork_guid, n.BaseGUID, n.BaseLSN,
 									iif(
-										(@Automatic = 1 and d.database_id is not null and d.state <> 1 and d.is_in_standby = 0)
-										or (@Automatic = 0 and @Continue = 1 and @SourceFamily is not null and nf.FamilyGUID <> @SourceFamily),
+										(@TargetDatabaseName is null and d.database_id is not null and d.state <> 1 and d.is_in_standby = 0)
+										or (@TargetDatabaseName is not null and @Continue = 1 and @SourceFamily is not null and nf.FamilyGUID <> @SourceFamily),
 										1, 0
 									),
 									@GroupID
@@ -783,9 +783,9 @@ begin
 		end;
 
 		-- For explicit target folder scans, stop once all priority-matching groups are done and a unique target source is complete.
-		if @DiscoveryPass = 0 and @IsFolder = 1 and @Automatic = 0 and @GroupPriority = 0
+		if @DiscoveryPass = 0 and @IsFolder = 1 and @TargetDatabaseName is not null and @GroupPriority = 0
 			and not exists (select 1 from #DiscoveryGroups where Processed = 0 and Priority = 0)
-			and not exists (select 1 from #RestoreFiles where Prefix is null and Inspected = 0)
+			and not exists (select 1 from #DiscoveryGroups where Processed = 0 and Prefix is null)
 		begin
 			if @Continue = 1 and @SourceFamily is not null
 				and exists (select 1 from #FamilyState where FamilyGUID = @SourceFamily and IsComplete = 1)
@@ -834,31 +834,31 @@ begin
 		into #Outcomes (SourceDatabaseName, SourceFamilyGUID, Status, ErrorMessage)
 		from #Sources s
 		where not exists (
-			select	1
-			from #IncludeDatabases f
-			where (f.DatabaseName = s.DatabaseName and (f.ExactBytes is null or datalength(s.DatabaseName) = f.ExactBytes))
-				or exists (
-					select	1
-					from #RestoreBackups b
-					where b.FamilyGUID = s.FamilyGUID
-						and b.IsEligible = 1
-						and b.DatabaseName = f.DatabaseName
-						and (f.ExactBytes is null or datalength(b.DatabaseName) = f.ExactBytes)
-				)
-				or (
-					@Automatic = 0
-					and exists (
-						select	1
-						from sys.databases d
-							inner join sys.database_recovery_status r on r.database_id = d.database_id
-						where r.family_guid = s.FamilyGUID
-							and (d.state = 1 or d.is_in_standby = 1)
-							and d.name collate database_default = @TargetDatabaseName
-							and d.name collate database_default = f.DatabaseName
-							and (f.ExactBytes is null or datalength(d.name) = f.ExactBytes)
-					)
-				)
-		);
+								select	1
+								from #IncludeDatabases f
+								where (f.DatabaseName = s.DatabaseName and (f.ExactBytes is null or datalength(s.DatabaseName) = f.ExactBytes))
+									or exists (
+													select	1
+													from #RestoreBackups b
+													where b.FamilyGUID = s.FamilyGUID
+														and b.IsEligible = 1
+														and b.DatabaseName = f.DatabaseName
+														and (f.ExactBytes is null or datalength(b.DatabaseName) = f.ExactBytes)
+												)
+									or (
+										@TargetDatabaseName is not null
+										and exists (
+														select	1
+														from sys.databases d
+															inner join sys.database_recovery_status r on r.database_id = d.database_id
+														where r.family_guid = s.FamilyGUID
+															and (d.state = 1 or d.is_in_standby = 1)
+															and d.name collate database_default = @TargetDatabaseName
+															and d.name collate database_default = f.DatabaseName
+															and (f.ExactBytes is null or datalength(d.name) = f.ExactBytes)
+													)
+									)
+							);
 
 	if @HasExcludeFilter = 1
 		delete s
@@ -866,43 +866,43 @@ begin
 		into #Outcomes (SourceDatabaseName, SourceFamilyGUID, Status, ErrorMessage)
 		from #Sources s
 		where exists (
-			select	1
-			from #ExcludeDatabases f
-			where (f.DatabaseName = s.DatabaseName and (f.ExactBytes is null or datalength(s.DatabaseName) = f.ExactBytes))
-				or exists (
-					select	1
-					from #RestoreBackups b
-					where b.FamilyGUID = s.FamilyGUID
-						and b.IsEligible = 1
-						and b.DatabaseName = f.DatabaseName
-						and (f.ExactBytes is null or datalength(b.DatabaseName) = f.ExactBytes)
-				)
-				or (
-					@Automatic = 0
-					and exists (
-						select	1
-						from sys.databases d
-							inner join sys.database_recovery_status r on r.database_id = d.database_id
-						where r.family_guid = s.FamilyGUID
-							and (d.state = 1 or d.is_in_standby = 1)
-							and d.name collate database_default = @TargetDatabaseName
-							and d.name collate database_default = f.DatabaseName
-							and (f.ExactBytes is null or datalength(d.name) = f.ExactBytes)
-					)
-				)
-		);
+							select	1
+							from #ExcludeDatabases f
+							where (f.DatabaseName = s.DatabaseName and (f.ExactBytes is null or datalength(s.DatabaseName) = f.ExactBytes))
+								or exists (
+												select	1
+												from #RestoreBackups b
+												where b.FamilyGUID = s.FamilyGUID
+													and b.IsEligible = 1
+													and b.DatabaseName = f.DatabaseName
+													and (f.ExactBytes is null or datalength(b.DatabaseName) = f.ExactBytes)
+											)
+								or (
+									@TargetDatabaseName is not null
+									and exists (
+													select	1
+													from sys.databases d
+														inner join sys.database_recovery_status r on r.database_id = d.database_id
+													where r.family_guid = s.FamilyGUID
+														and (d.state = 1 or d.is_in_standby = 1)
+														and d.name collate database_default = @TargetDatabaseName
+														and d.name collate database_default = f.DatabaseName
+														and (f.ExactBytes is null or datalength(d.name) = f.ExactBytes)
+												)
+								)
+						);
 
-	if @Automatic = 0
+	if @TargetDatabaseName is not null
 	begin
 		begin try
 			if @Continue = 0 or @SourceFamily is null
 			begin
 				if exists (
-					select	1
-					from #Outcomes o
-					where o.Status = 'Failed'
-						and not exists (select 1 from #RestoreBackups b inner join #RestoreFiles f on f.FileID = b.FileID where f.Path = o.BackupPath)
-				)
+								select	1
+								from #Outcomes o
+								where o.Status = 'Failed'
+									and not exists (select 1 from #RestoreBackups b inner join #RestoreFiles f on f.FileID = b.FileID where f.Path = o.BackupPath)
+							)
 					throw 50000, 'Unreadable backup identity prevents proving an unambiguous initialization source.', 1;
 
 				select	@EligibleSources = count(*),
@@ -920,12 +920,12 @@ begin
 						and (
 							s.DatabaseName = @TargetDatabaseName
 							or exists (
-								select	1
-								from #RestoreBackups b
-								where b.FamilyGUID = s.FamilyGUID
-									and b.IsEligible = 1
-									and b.DatabaseName = @TargetDatabaseName
-							)
+											select	1
+											from #RestoreBackups b
+											where b.FamilyGUID = s.FamilyGUID
+												and b.IsEligible = 1
+												and b.DatabaseName = @TargetDatabaseName
+										)
 						);
 					if @EligibleSources <> 1
 						throw 50000, 'Multiple restorable source database families are ambiguous for the requested destination.', 1;
@@ -952,11 +952,11 @@ begin
 			from #Sources
 			where FamilyGUID = @SourceFamily;
 
-			exec z.usp_RestoreDatabaseGeneratePlan @BackupPath = @BackupPath, @TargetDatabaseName = @TargetDatabaseName,
-				@RecoveryType = @RecoveryType, @ReplaceExisting = @ReplaceExisting, @OtherRestoreOptions = @OtherRestoreOptions,
-				@DataFolder = @DataFolder, @LogFolder = @LogFolder, @StandbyFolder = @StandbyFolder,
-				@UseDefaultFolder = @UseDefaultFolder, @ShowPlan = @ShowPlan, @DropConnections = @DropConnections,
-				@SourceFamilyGUID = @SourceFamily, @Automatic = 0, @Outcome = @Outcome output, @ReachedLSN = @ReachedLSN output;
+			exec z.usp_RestoreDatabaseGeneratePlan	@BackupPath = @BackupPath, @TargetDatabaseName = @TargetDatabaseName,
+													@RecoveryType = @RecoveryType, @ReplaceExisting = @ReplaceExisting, @OtherRestoreOptions = @OtherRestoreOptions,
+													@DataFolder = @DataFolder, @LogFolder = @LogFolder, @StandbyFolder = @StandbyFolder,
+													@UseDefaultFolder = @UseDefaultFolder, @ShowPlan = @ShowPlan, @DropConnections = @DropConnections,
+													@SourceFamilyGUID = @SourceFamily, @Outcome = @Outcome output, @ReachedLSN = @ReachedLSN output;
 
 			insert into #Outcomes (DatabaseName, SourceDatabaseName, SourceFamilyGUID, Status, LastLSN)
 				values (@TargetDatabaseName, @SourceName, @SourceFamily, @Outcome, @ReachedLSN);
@@ -996,13 +996,14 @@ begin
 
 				if @AliasTargets > 1
 					throw 50000, 'Several source-name aliases already have continuation targets for this family.', 1;
-				if @AliasTargets = 0 and db_id(@TargetName) is null and exists (
-					select	1
-					from sys.databases d
-						inner join sys.database_recovery_status r on r.database_id = d.database_id
-					where r.family_guid = @SourceFamily
-						and (d.state = 1 or d.is_in_standby = 1)
-				)
+				if @AliasTargets = 0 and db_id(@TargetName) is null
+					and exists (
+									select	1
+									from sys.databases d
+										inner join sys.database_recovery_status r on r.database_id = d.database_id
+									where r.family_guid = @SourceFamily
+										and (d.state = 1 or d.is_in_standby = 1)
+								)
 					throw 50000, 'A same-family continuation target exists outside the known source names; specify its destination explicitly.', 1;
 				if @AliasTargets = 1
 					select	@TargetName = @AliasName;
@@ -1023,11 +1024,11 @@ begin
 						values (@TargetName, @SourceName, @SourceFamily, 'Deferred', N'A full backup is needed to initialize this database.');
 				else
 				begin
-					exec z.usp_RestoreDatabaseGeneratePlan @BackupPath = @BackupPath, @TargetDatabaseName = @TargetName,
-						@RecoveryType = @RecoveryType, @ReplaceExisting = 0, @OtherRestoreOptions = @OtherRestoreOptions,
-						@DataFolder = @DataFolder, @LogFolder = @LogFolder, @StandbyFolder = @StandbyFolder,
-						@UseDefaultFolder = @UseDefaultFolder, @ShowPlan = @ShowPlan, @DropConnections = @DropConnections,
-						@SourceFamilyGUID = @SourceFamily, @Automatic = 1, @Outcome = @Outcome output, @ReachedLSN = @ReachedLSN output;
+					exec z.usp_RestoreDatabaseGeneratePlan	@BackupPath = @BackupPath, @TargetDatabaseName = @TargetName,
+															@RecoveryType = @RecoveryType, @ReplaceExisting = 0, @OtherRestoreOptions = @OtherRestoreOptions,
+															@DataFolder = @DataFolder, @LogFolder = @LogFolder, @StandbyFolder = @StandbyFolder,
+															@UseDefaultFolder = @UseDefaultFolder, @ShowPlan = @ShowPlan, @DropConnections = @DropConnections,
+															@SourceFamilyGUID = @SourceFamily, @Outcome = @Outcome output, @ReachedLSN = @ReachedLSN output;
 
 					insert into #Outcomes (DatabaseName, SourceDatabaseName, SourceFamilyGUID, Status, LastLSN)
 						values (@TargetName, @SourceName, @SourceFamily, @Outcome, @ReachedLSN);
@@ -1089,11 +1090,11 @@ begin
 		begin try
 			if isnull(db_id(@TargetName), -1) <> isnull(@InitialDatabaseID, -1)
 				or exists (
-					select	1
-					from sys.databases
-					where database_id = @InitialDatabaseID
-						and (state <> @InitialState or is_in_standby <> @InitialStandby or create_date <> @InitialCreateDate)
-				)
+								select	1
+								from sys.databases
+								where database_id = @InitialDatabaseID
+									and (state <> @InitialState or is_in_standby <> @InitialStandby or create_date <> @InitialCreateDate)
+							)
 				throw 50000, 'The destination changed while the restore plan was being built; run the procedure again.', 1;
 		end try
 		begin catch
@@ -1103,7 +1104,7 @@ begin
 			where OutcomeID = @ExecutionOutcomeID;
 			insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, SourceDatabaseName, RecoveryType, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
 				values (@RunBatchID, 'Restore', @TargetName, @ExecSourceName, @RecoveryType, @InitStartTime, @StepEndTime, datediff_big(millisecond, @InitStartTime, @StepEndTime), 'Failed', @ErrorNumber, @ErrorMessage);
-			if @Automatic = 0
+			if @TargetDatabaseName is not null
 				throw;
 		end catch;
 		fetch next from cNoOpTargets into @ExecutionOutcomeID, @TargetName, @ExecSourceName, @InitialDatabaseID, @InitialState, @InitialStandby, @InitialCreateDate;
@@ -1138,9 +1139,7 @@ begin
 			if z.fn_IsSQLAgentRunning() <> 1
 				throw 50000, 'SQL Server Agent is not running or is not visible to this caller.', 1;
 
-			exec z.usp_WorkerPoolGetNames
-				@ActionID = @ActionID output,
-				@TaskProcedurePrefix = @TaskPrefix output;
+			exec z.usp_WorkerPoolGetNames @ActionID = @ActionID output, @TaskProcedurePrefix = @TaskPrefix output;
 		end;
 
 		begin try
@@ -1226,11 +1225,11 @@ begin try';
 					select	@BodySql += N'
 	if isnull(db_id(' + @TargetLiteral + N'), -1) <> ' + convert(nvarchar(11), @InitialDatabaseID) + N'
 		or exists (
-			select	1
-			from sys.databases
-			where database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
-				and (state <> ' + convert(nvarchar(11), @InitialState) + N' or is_in_standby <> ' + convert(nvarchar(4), @InitialStandby) + N' or create_date <> ' + @CreateDateLiteral + N')
-		)
+						select	1
+						from sys.databases
+						where database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
+							and (state <> ' + convert(nvarchar(11), @InitialState) + N' or is_in_standby <> ' + convert(nvarchar(4), @InitialStandby) + N' or create_date <> ' + @CreateDateLiteral + N')
+					)
 		throw 50000, ''The destination changed while the restore plan was being built; run the procedure again.'', 1;';
 
 				declare cCompileSteps cursor local fast_forward for
@@ -1276,24 +1275,24 @@ begin try';
 							select	@BodySql += N'
 	if @AccessChanged = 1
 		and not exists (
-			select	1
-			from #FileMap m
-			where m.AddedOrdinal <= ' + convert(nvarchar(11), @StepOrdinal) + N'
-				and not exists (
-					select	1
-					from sys.master_files f
-					where f.database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
-						and f.file_id = m.FileID
-						and f.file_guid = m.UniqueID
-						and m.NormalizedPath = ' + @PhysicalNormalizedExpr + N' collate Latin1_General_100_BIN2
-				)
-		)
+							select	1
+							from #FileMap m
+							where m.AddedOrdinal <= ' + convert(nvarchar(11), @StepOrdinal) + N'
+								and not exists (
+													select	1
+													from sys.master_files f
+													where f.database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
+														and f.file_id = m.FileID
+														and f.file_guid = m.UniqueID
+														and m.NormalizedPath = ' + @PhysicalNormalizedExpr + N' collate Latin1_General_100_BIN2
+												)
+						)
 		and not exists (
-			select	1
-			from sys.master_files f
-			where f.database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
-				and not exists (select 1 from #FileMap m where m.FileID = f.file_id and m.AddedOrdinal <= ' + convert(nvarchar(11), @StepOrdinal) + N')
-		)
+							select	1
+							from sys.master_files f
+							where f.database_id = ' + convert(nvarchar(11), @InitialDatabaseID) + N'
+								and not exists (select 1 from #FileMap m where m.FileID = f.file_id and m.AddedOrdinal <= ' + convert(nvarchar(11), @StepOrdinal) + N')
+						)
 		select	@AccessCreateDate = d.create_date
 		from sys.databases d
 			inner join sys.database_recovery_status r on r.database_id = d.database_id
@@ -1380,7 +1379,7 @@ end;';
 						if not exists (select 1 from z.BackupRestoreHistory where HistoryID >= @MinHistoryID and BatchID = @RunBatchID and Operation = 'Restore' and Status = 'Failed' and DatabaseName = @TargetName)
 							insert into z.BackupRestoreHistory (BatchID, Operation, DatabaseName, SourceDatabaseName, RecoveryType, StartTime, EndTime, DurationMs, Status, ErrorNumber, ErrorMessage)
 								values (@RunBatchID, 'Restore', @TargetName, @ExecSourceName, @RecoveryType, @InitStartTime, @StepEndTime, datediff_big(millisecond, @InitStartTime, @StepEndTime), 'Failed', @ErrorNumber, @ErrorMessage);
-						if @Automatic = 0
+						if @TargetDatabaseName is not null
 							throw;
 					end catch;
 				end;
@@ -1391,9 +1390,7 @@ end;';
 			deallocate cExecuteTargets;
 
 			if @IsParallel = 1
-				exec z.usp_WorkerPoolStart
-					@ActionID = @ActionID,
-					@WorkerCount = @Threads;
+				exec z.usp_WorkerPoolStart @ActionID = @ActionID, @WorkerCount = @Threads;
 		end try
 		begin catch
 			if cursor_status('local', 'cCompileFiles') >= 0 close cCompileFiles;
@@ -1444,11 +1441,11 @@ end;';
 						'Failed', 50000, N'Restore worker task did not complete.'
 				from #RestoreExecutableTargets t
 				where not exists (
-					select	1
-					from BatchHistory h
-					where h.DatabaseName collate database_default = t.DatabaseName
-						and h.Status = 'Failed'
-				)
+										select	1
+										from BatchHistory h
+										where h.DatabaseName collate database_default = t.DatabaseName
+											and h.Status = 'Failed'
+									)
 					and (
 						select	count(*)
 						from BatchHistory h
@@ -1466,15 +1463,15 @@ end;';
 		from #Outcomes o
 		where o.Status = 'Failed'
 			and not exists (
-				select	1
-				from z.BackupRestoreHistory h
-				where h.HistoryID >= @MinHistoryID
-					and h.BatchID = @RunBatchID
-					and h.Operation = 'Restore'
-					and h.Status = 'Failed'
-					and isnull(h.DatabaseName, N'') collate database_default = isnull(o.DatabaseName, N'') collate database_default
-					and (o.DatabaseName is not null or isnull(h.BackupFile, N'') collate database_default = isnull(left(o.BackupPath, 1024), N'') collate database_default)
-			);
+								select	1
+								from z.BackupRestoreHistory h
+								where h.HistoryID >= @MinHistoryID
+									and h.BatchID = @RunBatchID
+									and h.Operation = 'Restore'
+									and h.Status = 'Failed'
+									and isnull(h.DatabaseName, N'') collate database_default = isnull(o.DatabaseName, N'') collate database_default
+									and (o.DatabaseName is not null or isnull(h.BackupFile, N'') collate database_default = isnull(left(o.BackupPath, 1024), N'') collate database_default)
+							);
 
 	-- Raise if any failure was recorded in z.BackupRestoreHistory for this execution.
 	;with BatchFailures as
