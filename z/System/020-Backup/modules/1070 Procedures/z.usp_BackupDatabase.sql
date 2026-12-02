@@ -141,7 +141,7 @@ begin
 		declare cCommands cursor local static for
 			select	DatabaseName, StandardizedDatabaseName, IsReadOnly
 			from @DatabaseList
-			order by DataSizeMB asc;
+			order by DataSizeMB desc, DatabaseName asc;
 		open cCommands;
 		fetch next from cCommands into @DatabaseName, @StandardizedDatabaseName, @IsReadOnly;
 		while @@fetch_status = 0

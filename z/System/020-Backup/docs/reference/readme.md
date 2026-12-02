@@ -10,8 +10,8 @@ Choose a backup, restore, cleanup or inspection object below. Each reference exp
 | `z.usp_BackupDatabase_Log` | [Reference](z.usp_BackupDatabase_Log.md) | [SQL](../../modules/1070%20Procedures/z.usp_BackupDatabase_Log.sql) |
 | `z.usp_BackupDatabase` | [Reference](z.usp_BackupDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_BackupDatabase.sql) |
 | `z.usp_RestoreDatabase` | [Reference](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabase.sql) |
-| `z.usp_RestoreDatabaseTarget` | [Implementation helper](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabaseTarget.sql) |
-| `z.usp_RestoreDatabaseExecute` | [Implementation helper](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabaseExecute.sql) |
+| `z.usp_RestoreDatabaseGeneratePlan` | [Implementation helper](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabaseGeneratePlan.sql) |
+| `z.fn_FilterRestoreOptions` | [Implementation helper](z.usp_RestoreDatabase.md#extra-restore-options-and-readable-sql) | [SQL](../../modules/1010%20Functions/z.fn_FilterRestoreOptions.sql) |
 | `z.usp_CleanupDatabaseBackups` | [Reference](z.usp_CleanupDatabaseBackups.md) | [SQL](../../modules/1070%20Procedures/z.usp_CleanupDatabaseBackups.sql) |
 | `z.usp_CreateDatabaseSnapshot` | [Reference](z.usp_CreateDatabaseSnapshot.md) | [SQL](../../modules/1070%20Procedures/z.usp_CreateDatabaseSnapshot.sql) |
 | `z.BackupRestoreHistory` | [Reference](backup-restore-history.md#zbackuprestorehistory) | [SQL](../../baseline/2020%20Tables/z.BackupRestoreHistory.sql) |

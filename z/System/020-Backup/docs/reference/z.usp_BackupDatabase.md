@@ -4,7 +4,7 @@
 
 ## Behavior and parameters
 
-Backs up the selected databases on the current SQL Server instance sequentially (`@Threads = 1`, from smallest to largest data-file size) or concurrently (`@Threads > 1`, from largest to smallest data-file size via temporary SQL Server Agent workers). Choose a full, differential or log backup and a local folder, network share or supported storage URL. By default (`@RetentionHours = null`), it does not delete older files; specify `@RetentionHours` to clean up expired filesystem backups of the requested `@BackupType` after each database's backup completes.
+Backs up the selected databases on the current SQL Server instance sequentially (`@Threads = 1`) or concurrently (`@Threads > 1`, via temporary SQL Server Agent workers), in both modes ordered from largest to smallest data-file size. Choose a full, differential or log backup and a local folder, network share or supported storage URL. By default (`@RetentionHours = null`), it does not delete older files; specify `@RetentionHours` to clean up expired filesystem backups of the requested `@BackupType` after each database's backup completes.
 
 Independent calls to this procedure do not share work. Each database attempt is logged in [z.BackupRestoreHistory](backup-restore-history.md#zbackuprestorehistory); if a database fails, the procedure records the failure, cleans up any newly created partial disk backup file best-effort without deleting pre-existing media, continues processing the remaining databases, and raises a summary error at the end of the call.
 
@@ -166,7 +166,7 @@ Use preconfigured SQL Server credentials and storage permissions. Azure block-bl
 
 Call with `IMPLICIT_TRANSACTIONS OFF` and no active transaction. Transaction validation runs with `XACT_ABORT ON`. Independent calls do not share assignments. Filesystem backups need SQL Server service-account destination access. Sequential calls require no application-lock or extended-property write permissions.
 
-When `@Threads` is `1` (or `NULL`), or when zero or one database matches `@Databases`, `z.usp_BackupDatabase` executes inline in the caller session (ordered from smallest to largest data-file size) without touching `CONTEXT_INFO` or SQL Server Agent. `@Threads <= 0` throws error `50000`.
+When `@Threads` is `1` (or `NULL`), or when zero or one database matches `@Databases`, `z.usp_BackupDatabase` executes inline in the caller session (ordered from largest to smallest data-file size) without touching `CONTEXT_INFO` or SQL Server Agent. `@Threads <= 0` throws error `50000`.
 
 When `@Threads > 1` with multiple target databases:
 
