@@ -23,10 +23,10 @@ Choose the module for the work you want to do. The numbered folders also determi
 | [010-Security](../010-Security/docs/readme.md) | Login, user and permission utilities |
 | [010-Trace](../010-Trace/docs/readme.md) | Trace framework, configuration, collection and lifecycle |
 | [012-TaskQueue](../012-TaskQueue/docs/readme.md) | Generic task batches, execution levels, workers and recovery |
+| [020-AsyncChannel](../020-AsyncChannel/docs/readme.md) | Asynchronous data delivery, generated codecs, activation and processing pools |
 | [020-Backup](../020-Backup/docs/readme.md) | Sequential and parallel backups, restore planning, history, retention and snapshots |
 | [020-Monitoring](../020-Monitoring/docs/readme.md) | Sessions, diagnostic trace presets, resource/space views and System Health |
 | [020-Sync](../020-Sync/docs/readme.md) | Configured initial and incremental data transfers, filters, publications and progress |
-| [050-AsyncChannel](../050-AsyncChannel/docs/readme.md) | Asynchronous data delivery, generated codecs, activation and processing pools |
 
 ## Compatibility and permissions
 

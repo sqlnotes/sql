@@ -16,7 +16,7 @@ shared utilities, object references, and the nine feature subsystems:
 - [Security](z/System/010-Security/docs/readme.md): permission generators and user utilities.
 - [TaskQueue](z/System/012-TaskQueue/docs/readme.md): task batches, workers and recovery.
 - [Sync](z/System/020-Sync/docs/readme.md): initial and incremental data transfers, filters, publications and progress.
-- [AsyncChannel](z/System/050-AsyncChannel/docs/readme.md): asynchronous data delivery and processing.
+- [AsyncChannel](z/System/020-AsyncChannel/docs/readme.md): asynchronous data delivery and processing.
 
 Use PowerShell 7 and SQL Server 2019 or later. Installation and repeat deployment create or reconcile the hourly maintenance job and clean up eligible orphan schedules in msdb. Use `-ShowPlan` to preview files before connecting. [Install and update](z/docs/deploy.md)
 

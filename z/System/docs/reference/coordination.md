@@ -16,7 +16,7 @@ Acquire holds a Shared application lock on `z.Semaphore:<SemaphoreName>` in the 
 
 Semaphores coordinate callers in the same database. Use a stable name and agreed capacity for the protected operation. Each slot uses the native application-lock resource `<slot>-<SemaphoreName>`. Call release on the acquiring connection. If an interruption occurs before the acquired slot reaches the caller, closing the physical connection releases any Session-owned slot.
 
-**Upgrade.** Let active holders in both ownership scopes release or finish before replacing the helpers. Update Session callers to pass `@LockOwner = 'Session'` and regenerate existing [AsyncChannel activators](../../050-AsyncChannel/docs/usage.md) before resuming channel processing.
+**Upgrade.** Let active holders in both ownership scopes release or finish before replacing the helpers. Update Session callers to pass `@LockOwner = 'Session'` and regenerate existing [AsyncChannel activators](../../020-AsyncChannel/docs/usage.md) before resuming channel processing.
 
 ## Trigger flags
 
