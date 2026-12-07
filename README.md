@@ -14,7 +14,7 @@ shared utilities, object references, and the nine feature subsystems:
 - [Jobs](z/System/010-Jobs/docs/readme.md): SQL Agent jobs and schedule helpers.
 - [Backup](z/System/020-Backup/docs/readme.md): sequential or parallel backups, restore planning, retention and snapshots.
 - [Security](z/System/010-Security/docs/readme.md): permission generators and user utilities.
-- [TaskQueue](z/System/012-TaskQueue/docs/readme.md): task batches, workers and recovery.
+- [TaskQueue](z/System/020-TaskQueue/docs/readme.md): task batches, workers and recovery.
 - [Sync](z/System/020-Sync/docs/readme.md): initial and incremental data transfers, filters, publications and progress.
 - [AsyncChannel](z/System/020-AsyncChannel/docs/readme.md): asynchronous data delivery and processing.
 

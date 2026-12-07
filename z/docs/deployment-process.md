@@ -12,7 +12,7 @@ Within a folder, setup scripts run before definitions and cleanup runs afterward
 
 Only nonreserved children of subsystem roots become separately owned/versioned systems. Reserved names are pre, baseline, versions, modules, post, tests, docs. Descendants within a reserved stage organize that stage's files. Docs are excluded. Linked/reparse-point folders and invalid version paths are rejected.
 
-Children run sequentially: 010-Jobs, 010-Partition, 010-Security, 010-Trace, 012-TaskQueue, 020-AsyncChannel, 020-Backup, 020-Monitoring, then 020-Sync. A shared numeric prefix groups children with no installation ordering dependency among themselves; the installer still sorts their complete folder names alphabetically. System modules precede children and System post follows them.
+Children run sequentially: 010-Jobs, 010-Partition, 010-Security, 010-Trace, 020-AsyncChannel, 020-Backup, 020-Monitoring, 020-Sync, then 020-TaskQueue. A shared numeric prefix groups children with no installation ordering dependency among themselves; the installer still sorts their complete folder names alphabetically. System modules precede children and System post follows them.
 
 Root post invokes general-maintenance job setup on each deployment.
 
@@ -46,7 +46,7 @@ reach that version by applying the later migrations after baseline creation.
 
 A deliberate rebase replaces the baseline with the complete schema at the new supported floor and consolidates older migrations. Plan explicitly for existing unversioned databases because the installer also uses 0.0.0 for a fresh installation.
 
-CodeBase uses paths such as `/System/010-Partition`. SQL derives SystemID as GUID from MD5 of `trim(lower(CodeBase))`. Case/outer-space aliases share identity according to SQL normalization/collation; paths are not normalized independently by PowerShell. Renaming a folder, including its prefix, changes identity. The renamed Trace, Jobs, Backup, Security and AsyncChannel paths therefore initialize new subsystem owners and hashes; guarded baselines become eligible under those owners. Existing metadata history remains under the former paths; the installer does not remap it or carry its version forward. Review baseline replay before updating an existing installation.
+CodeBase uses paths such as `/System/010-Partition`. SQL derives SystemID as GUID from MD5 of `trim(lower(CodeBase))`. Case/outer-space aliases share identity according to SQL normalization/collation; paths are not normalized independently by PowerShell. Renaming a folder, including its prefix, changes identity. The renamed Trace, Jobs, Backup, Security, AsyncChannel and TaskQueue paths therefore initialize new subsystem owners and hashes; guarded baselines become eligible under those owners. Existing metadata history remains under the former paths; the installer does not remap it or carry its version forward. Review baseline replay before updating an existing installation.
 
 ## Hashes and logs
 
