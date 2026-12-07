@@ -2,13 +2,14 @@ create or alter procedure z.usp_CreateSyncPublisher
 (
 	@PublisherName nvarchar(128),
 	@PublisherID int = null output,
-	@TargetConnectionID int = null,
-	@SourceConnectionID int = null,
+	@TargetConnectionID int = 1,
+	@SourceConnectionID int = 1,
 	@MaxInitializationTasks int = 3,
 	@MaxIncrementalTasks int = 3,
 	@SyncIntervalInSecond int = 30,
-	@IsActive bit = 0,
-	@Description nvarchar(max) = null
+	@IsActive bit = 1,
+	@Description nvarchar(max) = null,
+	@SourceTransactionIsolationLevel varchar(32) = 'read uncommitted'
 )
 as
 begin
@@ -19,13 +20,11 @@ begin
 	where Name = @PublisherName;
 	if @@rowcount = 0
 	begin
-		declare @InsertedPublication table (PublicationID int not null);
-		insert into z.SyncPublication(Name, Description, SourceConnectionID, TargetConnectionID, MaxInitializationTasks,
-									  MaxIncrementalTasks, SyncIntervalInSecond, IsActive)
-			output inserted.PublicationID into @InsertedPublication
-			values(@PublisherName, @Description, @SourceConnectionID, @TargetConnectionID, @MaxInitializationTasks,
-				   @MaxIncrementalTasks, @SyncIntervalInSecond, @IsActive);
-		set @PublisherID = (select PublicationID from @InsertedPublication);
+		select @PublisherID = next value for z.SeqSyncPublication;
+		insert into z.SyncPublication(PublicationID, Name, Description, SourceConnectionID, SourceTransactionIsolationLevel, TargetConnectionID,
+									  MaxInitializationTasks, MaxIncrementalTasks, SyncIntervalInSecond, IsActive)
+			values(@PublisherID, @PublisherName, @Description, @SourceConnectionID, @SourceTransactionIsolationLevel, @TargetConnectionID,
+				   @MaxInitializationTasks, @MaxIncrementalTasks, @SyncIntervalInSecond, @IsActive);
 	end
 end
 go

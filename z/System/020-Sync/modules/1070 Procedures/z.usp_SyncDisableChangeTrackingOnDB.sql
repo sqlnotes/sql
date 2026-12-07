@@ -1,34 +1,32 @@
 create or alter procedure z.usp_SyncDisableChangeTrackingOnDB
 (
-	@ServerName nvarchar(128) = null,
-	@DatabaseName nvarchar(128) = null
+	@DatabaseName nvarchar(128) = null,
+	@SQL nvarchar(max) = null output,
+	@ExecuteSQL bit = 1
 )
 as
 begin
-	set nocount on
-	declare @SQL nvarchar(max)
-	select @SQL = 'declare @SQL nvarchar(max)
-	if exists(select * from sys.change_tracking_databases where database_id = db_id())
+	set nocount, xact_abort on;
+	select @SQL = N'declare @SQL nvarchar(max);
+	if exists (select 1 from sys.change_tracking_databases where database_id = db_id())
 	begin
-		declare c cursor local for
-			select quotename(object_schema_name(object_id)) + ''.'' + quotename(object_name(object_id))
-			from sys.change_tracking_tables
-		open c
-		fetch next from c into @SQL
+		declare cTables cursor local fast_forward for
+			select N''alter table '' + quotename(object_schema_name(object_id)) + N''.'' + quotename(object_name(object_id)) + N'' disable change_tracking;''
+			from sys.change_tracking_tables;
+		open cTables;
+		fetch next from cTables into @SQL;
 		while @@fetch_status = 0
 		begin
-			exec z.usp_SyncDisableChangeTracking null, null, @SQL
-			fetch next from c into @SQL
-		end
-		close c
-		deallocate c
-		select @SQL = ''alter database ''+quotename(db_name())+'' set change_tracking = off;''
-		exec(@SQL)
-	end
-	'
+			exec(@SQL);
+			fetch next from cTables into @SQL;
+		end;
+		close cTables;
+		deallocate cTables;
+		select @SQL = N''alter database '' + quotename(db_name()) + N'' set change_tracking = off;'';
+		exec(@SQL);
+	end;';
 
-	exec z.usp_SyncExecuteSQL @ServerName, @DatabaseName, @SQL
+	if @ExecuteSQL = 1
+		exec z.usp_SyncExecuteSQL @DatabaseName = @DatabaseName, @Query = @SQL;
 end
-
-
 go

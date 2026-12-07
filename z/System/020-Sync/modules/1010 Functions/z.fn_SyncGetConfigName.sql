@@ -1,8 +1,10 @@
-create or alter function z.fn_SyncGetConfigName(@PublisherID int, @TableName nvarchar(128))
-returns varchar(128)
+create or alter function z.fn_SyncGetConfigName(@PublicationID int, @TableName nvarchar(256))
+returns nvarchar(300)
 as
 begin
-	return 'Pub' + isnull(cast(@PublisherID as varchar(128)), '') + '-' + object_schema_name(object_id(@TableName)) + '-' + object_name(object_id(@TableName))
+	declare @ObjectName sysname = parsename(@TableName, 1);
+	if @ObjectName is null
+		return null;
+	return N'Pub' + isnull(cast(@PublicationID as nvarchar(20)), N'') + N'-' + isnull(parsename(@TableName, 2), N'dbo') + N'-' + @ObjectName;
 end
-
 go

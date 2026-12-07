@@ -3,26 +3,27 @@ begin
 	create table z.SyncProgress
 	(
 		ConfigID int not null,
-		Param1 sql_variant,
-		Param2 sql_variant,
 		Param3 sql_variant,
 		Param4 sql_variant,
-		SourceSessionID int,
-		TargetSessionID int,
-		ClientHostName nvarchar(128),
-		ClientHostID int,
+		Param5 sql_variant,
+		Param6 sql_variant,
 		IsInitializationCompleted bit not null constraint DF_z_SyncProgress_IsInitializationCompleted default (0),
-		BatchCount int,
-		RowsInBatch int,
 		TotalRows bigint,
+		BatchCount int,
 		StartDate datetime2(7) not null,
 		EndDate datetime2(7),
 		SyncHistoryID bigint,
-		ApplicationName varchar(128),
-		LoginName varchar(128),
-		RowVersion rowversion not null,
-		constraint PK_z_SyncProgress primary key clustered (ConfigID),
-		index IX_z_SyncProgress_RowVersion nonclustered (RowVersion)
+		FirstErrorDate datetime2(7),
+		CurrentErrorDate datetime2(7),
+		CurrentError nvarchar(max),
+		LastError nvarchar(max),
+		ErrorCount int,
+		SourceSessionID int,
+		TargetSessionID int,
+		HostName nvarchar(128),
+		ApplicationName nvarchar(128),
+		LoginName nvarchar(128),
+		constraint PK_z_SyncProgress primary key clustered (ConfigID)
 	);
 end
 go

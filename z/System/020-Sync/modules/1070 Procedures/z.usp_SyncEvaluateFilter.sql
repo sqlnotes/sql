@@ -1,41 +1,45 @@
 create or alter procedure z.usp_SyncEvaluateFilter
 (
 	@ConfigID int,
-	@Param1 sql_variant output,
-	@Param2 sql_variant output,
-	@Param3 sql_variant output,
-	@Param4 sql_variant output,
-	@ShouldInitialize bit output
+	@Param1 sql_variant = null output,
+	@Param2 sql_variant = null output,
+	@Param3 sql_variant = null output,
+	@Param4 sql_variant = null output,
+	@Param5 sql_variant = null output,
+	@Param6 sql_variant = null output,
+	@IsInitializationCompleted bit = null output
 )
 as
 begin
 	set nocount, xact_abort on;
 
-	declare @PublicationID int, @SourceTable nvarchar(256), @FilterField nvarchar(128),
+	declare	@PublicationID int,
 			@SourceDatabaseName sysname, @SourceConnectionString nvarchar(max), @Script nvarchar(max);
-	select	@PublicationID = c.PublicationID, @SourceTable = c.SourceTable, @FilterField = c.FilterField,
+	select	@PublicationID = c.PublicationID, @Param1 = c.Param1, @Param2 = c.Param2,
 			@SourceDatabaseName = sc.DatabaseName, @SourceConnectionString = sc.ConnectionString, @Script = f.Script,
-			@Param1 = g.Param1, @Param2 = g.Param2, @Param3 = g.Param3,
-			@Param4 = g.Param4, @ShouldInitialize = null
+			@Param3 = g.Param3, @Param4 = g.Param4, @Param5 = g.Param5, @Param6 = g.Param6,
+			@IsInitializationCompleted = isnull(g.IsInitializationCompleted, 0)
 	from z.SyncConfig c
-		inner join z.SyncFilter f on f.FilterID = c.SyncFilterID
-		left join z.SyncPublication p on p.PublicationID = c.PublicationID
-		left join z.SyncConnection sc on sc.ConnectionID = p.SourceConnectionID
+		inner join z.SyncFilter f on f.FilterID = c.FilterID
+		inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
+		inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
 		left join z.SyncProgress g on g.ConfigID = c.ConfigID
-	where c.ConfigID = @ConfigID and c.IsActive = 1
-		and (c.PublicationID is null or p.IsActive = 1);
+	where c.ConfigID = @ConfigID
+		and c.IsActive = 1
+		and pub.IsActive = 1
+		and sc.IsActive = 1;
 	if @@rowcount = 0
-		throw 50000, 'An active Sync config and its filter are required.', 1;
+		throw 50000, 'An active Sync config, publication, source connection, and filter are required.', 1;
 	if @SourceConnectionString is not null
 		throw 50000, 'The Sync application must run the filter on the remote source connection.', 1;
 
-	declare @Procedure nvarchar(300) = quotename(isnull(@SourceDatabaseName, db_name())) + N'.sys.sp_executesql',
-			@Parameters nvarchar(max) = N'@PublicationID int, @ConfigID int, @SourceTable nvarchar(256), @FilterField nvarchar(128),
-	@Param1 sql_variant output, @Param2 sql_variant output, @Param3 sql_variant output,
-	@Param4 sql_variant output, @ShouldInitialize bit output';
+	declare	@Procedure nvarchar(300) = quotename(isnull(@SourceDatabaseName, db_name())) + N'.sys.sp_executesql',
+			@Parameters nvarchar(max) = N'@ConfigID int, @PublicationID int, @IsInitializationCompleted bit output, @Param1 sql_variant output, @Param2 sql_variant output, @Param3 sql_variant output, @Param4 sql_variant output, @Param5 sql_variant output, @Param6 sql_variant output';
 	exec @Procedure @Script, @Parameters,
-					@PublicationID = @PublicationID, @ConfigID = @ConfigID, @SourceTable = @SourceTable, @FilterField = @FilterField,
-					@Param1 = @Param1 output, @Param2 = @Param2 output, @Param3 = @Param3 output,
-					@Param4 = @Param4 output, @ShouldInitialize = @ShouldInitialize output;
+					@ConfigID = @ConfigID, @PublicationID = @PublicationID,
+					@IsInitializationCompleted = @IsInitializationCompleted output,
+					@Param1 = @Param1 output, @Param2 = @Param2 output,
+					@Param3 = @Param3 output, @Param4 = @Param4 output,
+					@Param5 = @Param5 output, @Param6 = @Param6 output;
 end
 go

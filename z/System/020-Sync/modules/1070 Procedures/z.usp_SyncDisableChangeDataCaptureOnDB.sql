@@ -1,26 +1,42 @@
 create or alter procedure z.usp_SyncDisableChangeDataCaptureOnDB
 (
-	@ServerName nvarchar(128) = null,
-	@DatabaseName nvarchar(128) = null
+	@DatabaseName nvarchar(128) = null,
+	@SQL nvarchar(max) = null output,
+	@ExecuteSQL bit = 1
 )
 as
 begin
-	set nocount on
-	declare @SQL nvarchar(max)
-	select @DatabaseName = isnull(@DatabaseName, db_name())
-	select @SQL = 'if exists(select * from sys.databases where name = '+quotename(@DatabaseName , '''')+'and is_cdc_enabled = 1)
+	set nocount, xact_abort on;
+	declare @IsAmazonRDS bit = z.fn_IsAmazonRDS();
+	select @SQL = N'declare @CurrentDatabase sysname = db_name();
+	if exists (select 1 from sys.databases where database_id = db_id() and is_cdc_enabled = 1)
 	begin
-		if z.fn_IsAmazonRDS() = 1
-		begin
-			exec msdb.dbo.rds_cdc_disable_db '+quotename(@DatabaseName , '''')+'
-		end
+		if ' + cast(@IsAmazonRDS as nvarchar(1)) + N' = 1 and object_id(N''msdb.dbo.rds_cdc_disable_db'') is not null
+			exec msdb.dbo.rds_cdc_disable_db @CurrentDatabase;
 		else
 		begin
-			exec sys.sp_cdc_disable_db;
-		end
-	end
-	'
-	exec z.usp_SyncExecuteSQL @ServerName, @DatabaseName, @SQL
+			begin try
+				exec sys.sp_cdc_stop_job @job_type = N''capture'';
+			end try
+			begin catch
+			end catch;
+			declare @Attempt int = 1;
+			while @Attempt <= 5
+			begin
+				begin try
+					exec sys.sp_cdc_disable_db;
+					break;
+				end try
+				begin catch
+					if error_number() <> 22831 or @Attempt = 5
+						throw;
+					select @Attempt += 1;
+					waitfor delay ''00:00:01'';
+				end catch;
+			end;
+		end;
+	end;';
+	if @ExecuteSQL = 1
+		exec z.usp_SyncExecuteSQL @DatabaseName = @DatabaseName, @Query = @SQL;
 end
-
 go

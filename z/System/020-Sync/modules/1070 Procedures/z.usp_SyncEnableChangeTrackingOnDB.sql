@@ -1,34 +1,24 @@
 create or alter procedure z.usp_SyncEnableChangeTrackingOnDB
 (
-	@ServerName nvarchar(128) = null,
 	@DatabaseName nvarchar(128) = null,
 	@SQL nvarchar(max) = null output,
 	@ExecuteSQL bit = 1
 )
 as
 begin
-	set nocount on
-	select @SQL = 'declare @SQL nvarchar(max)
-	if not exists(select * from sys.change_tracking_databases where database_id = db_id())
+	set nocount, xact_abort on;
+	select @SQL = N'declare @SQL nvarchar(max);
+	if not exists (select 1 from sys.change_tracking_databases where database_id = db_id())
 	begin
-		select @SQL = ''alter database ''+quotename(db_name())+'' set change_tracking = on;''
+		select @SQL = N''alter database '' + quotename(db_name()) + N'' set change_tracking = on;'';
 		if @@trancount > 0
 		begin
-			print @SQL
-			raiserror(''Could not enable change tracking within a transaciton on database. Please run the query above to enable change tracking. '', 16, 1)
-		end
-		exec(@SQL)
-	end
-	'
-	begin try
+			print @SQL;
+			throw 50000, ''Could not enable change tracking within a transaction on database. Please run the printed query to enable change tracking.'', 1;
+		end;
+		exec(@SQL);
+	end;';
 	if @ExecuteSQL = 1
-	begin
-		exec z.usp_SyncExecuteSQL @ServerName, @DatabaseName, @SQL
-	end
-	end try
-	begin catch
-		throw;
-	end catch
+		exec z.usp_SyncExecuteSQL @DatabaseName = @DatabaseName, @Query = @SQL;
 end
-
 go

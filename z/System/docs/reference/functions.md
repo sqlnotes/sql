@@ -353,6 +353,19 @@ returns table
 
 Supply a positive `@Length`. The result contains `Ordinal` and `Value` for each chunk; invalid lengths return no rows. Long inputs can require `option (maxrecursion 0)`. Select with `order by Ordinal` when output order matters.
 
+## z.fn_SqlVariantToBigint
+
+Safely converts a `sql_variant` value to `bigint` when its underlying type is numeric, string, or binary up to 8 bytes.
+
+[Source](../../modules/1010%20Functions/z.fn_SqlVariantToBigint.sql)
+
+```sql
+create or alter function z.fn_SqlVariantToBigint(@Value sql_variant)
+returns bigint
+```
+
+Returns the converted `bigint` for numeric types, numeric strings, and `binary`/`varbinary` values of at most 8 bytes (such as `rowversion`). Returns `null` without raising conversion errors for date/time types, `uniqueidentifier`, binary values longer than 8 bytes (such as 10-byte CDC LSNs), non-numeric strings, and `null`.
+
 ## z.fn_SqlVariantToDateTime
 
 Interprets a `sql_variant` value as a date, including the timestamp in a Schema Z bigint identifier. Partition metadata uses it to describe boundary dates.

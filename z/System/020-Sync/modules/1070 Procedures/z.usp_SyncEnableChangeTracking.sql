@@ -1,7 +1,6 @@
 create or alter procedure z.usp_SyncEnableChangeTracking
 (
-	@ServerName nvarchar(128),
-	@DatabaseName nvarchar(128),
+	@DatabaseName nvarchar(128) = null,
 	@TableName nvarchar(256),
 	@SQL nvarchar(max) = null output,
 	@SQL1 nvarchar(max) = null output,
@@ -9,30 +8,27 @@ create or alter procedure z.usp_SyncEnableChangeTracking
 )
 as
 begin
-	set nocount, xact_abort on
+	set nocount, xact_abort on;
+	if nullif(trim(@TableName), N'') is null
+		throw 50000, 'Table name is required.', 1;
 
-	exec z.usp_SyncEnableChangeTrackingOnDB @ServerName = @ServerName, @DatabaseName = @DatabaseName, @SQL = @SQL output, @ExecuteSQL = @ExecuteSQL
+	exec z.usp_SyncEnableChangeTrackingOnDB	@DatabaseName = @DatabaseName,
+											@SQL = @SQL output, @ExecuteSQL = @ExecuteSQL;
 
-	select @SQL1 = ' declare @SQL nvarchar(max), @TableName nvarchar(200)= '+quotename(@TableName, '''')+'
-	if not exists(select * from sys.change_tracking_tables where object_id = object_id(@TableName))
+	select @SQL1 = N'declare @SQL nvarchar(max), @TableName nvarchar(256) = N''' + replace(@TableName, N'''', N'''''') + N''';
+	if not exists (select 1 from sys.change_tracking_tables where object_id = object_id(@TableName))
 	begin
-		select @SQL = ''declare @SQL nvarchar(max)
-select @SQL = ''''alter table ''''+quotename(schema_name(schema_id))+''''.''''+quotename(name)+'''' enable change_tracking''''
-from sys.tables
-where object_id = object_id(@TableName)
-if @@rowcount = 0
-begin
-	raiserror(''''Count not find table %s'''', 16, 1, @TableName)
-	return
-end
-exec(@SQL)''
-		select @SQL = ''exec sp_executesql N'''''' + replace(@SQL  , '''''''', '''''''''''') + '''''', N''''@TableName sysname'''', N'''''' + replace(@TableName, '''''''', '''''''''''') + ''''''''
-		exec(@SQL)
-	end'
+		select @SQL = N''alter table '' + quotename(schema_name(schema_id)) + N''.'' + quotename(name) + N'' enable change_tracking;''
+		from sys.tables
+		where object_id = object_id(@TableName);
+		if @@rowcount = 0
+		begin
+			declare @Msg nvarchar(2048) = N''Could not find table '' + isnull(@TableName, N''<null>'') + N''.'';
+			throw 50000, @Msg, 1;
+		end;
+		exec(@SQL);
+	end;';
 	if @ExecuteSQL = 1
-	begin
-		exec z.usp_SyncExecuteSQL @ServerName, @DatabaseName, @SQL1
-	end
+		exec z.usp_SyncExecuteSQL @DatabaseName = @DatabaseName, @Query = @SQL1;
 end
-
 go
