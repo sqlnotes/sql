@@ -7,8 +7,8 @@ Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/
 
 Atomically swaps multiple source tables with pre-populated replacement tables within a
 caller-initiated transaction, deduplicating shared foreign keys so each constraint is
-dropped and recreated once while preserving constraints, indexes, triggers, identity
-continuity, ownership, and permissions under the original tables' names.
+dropped and recreated once while preserving constraints, indexes, triggers, and identity
+continuity under the original tables' names.
 */
 create or alter procedure z.usp_SwapTables
 (
@@ -36,7 +36,7 @@ begin
 							PairOrdinal int identity(1, 1) not null primary key, RawTableName nvarchar(max), RawReplacement nvarchar(max), RawBackupTableName nvarchar(max), IsQualifiedBackup bit,
 							SourceObjectID int, TargetObjectID int, SourceSchemaID int, TargetSchemaID int, SourceSchema nvarchar(128),
 							SourceTable nvarchar(128), TargetTable nvarchar(128), BackupTableName nvarchar(128), QuotedSource nvarchar(520), QuotedTarget nvarchar(520),
-							QuotedBackup nvarchar(520), SourceOwnerID int, SourceOwnerName nvarchar(128), TargetOwnerID int, HasTargetIdentity bit,
+							QuotedBackup nvarchar(520), HasTargetIdentity bit,
 							IdentityIncrement decimal(38, 0), SourceLastValue decimal(38, 0), SourceIdentCurrent decimal(38, 0), TargetLastValue decimal(38, 0), TargetIdentCurrent decimal(38, 0),
 							TargetIdentityMin decimal(38, 0), TargetIdentityMax decimal(38, 0), ReseedValue decimal(38, 0)
 						);
@@ -248,7 +248,6 @@ select	@HasExistingBackup = iif(exists (select 1 from #SwapPairs where object_id
 	create table #SwapDefaults (Ordinal int identity(1, 1) not null primary key, QuotedSource nvarchar(520) not null, ColumnName nvarchar(128) not null, SourceDefaultName nvarchar(128) not null, SourceDefinition nvarchar(max) not null);
 	create table #SwapTargetConstraints (Ordinal int identity(1, 1) not null primary key, QuotedTarget nvarchar(520) not null, ConstraintType char(1) not null, ConstraintName nvarchar(128) not null, RefObjectID int, RefSchema nvarchar(128), RefTable nvarchar(128));
 	create table #SwapTriggers (Ordinal int identity(1, 1) not null primary key, QuotedSource nvarchar(520) not null, TriggerSchema nvarchar(128) not null, TriggerName nvarchar(128) not null, Definition nvarchar(max) not null, IsDisabled bit not null, UsesAnsiNulls bit not null, UsesQuotedIdentifier bit not null, ExecAsPrincipalID int, ExecAsUser nvarchar(128), FirstInsert bit not null, LastInsert bit not null, FirstUpdate bit not null, LastUpdate bit not null, FirstDelete bit not null, LastDelete bit not null);
-	create table #SwapPermissions (Ordinal int identity(1, 1) not null primary key, Side char(1) not null, PairOrdinal int not null, QuotedSource nvarchar(520) not null, StateDesc nvarchar(60) not null, PermissionName nvarchar(128) not null, GranteeName nvarchar(128) not null, GrantorName nvarchar(128), IsOwnerGrant bit not null, ColumnName nvarchar(128), GrantDepth int not null, MinorID int not null);
 	create table #SwapScript (Ordinal int identity(1, 1) not null primary key, PartName varchar(40) not null, Definition nvarchar(max) not null);
 
 	-- Collect metadata across all pairs inside the target database.
@@ -428,100 +427,6 @@ insert into #SwapTriggers(
 	where tr.is_ms_shipped = 0
 		and m.definition is not null
 	order by p.PairOrdinal, tr.object_id;
-
-;with RawPerms as
-(
-	select	x.Side,
-			sp.PairOrdinal,
-			sp.QuotedSource,
-			p.major_id,
-			p.minor_id,
-			p.permission_name PermissionName,
-			p.state_desc StateDesc,
-			p.grantor_principal_id GrantorPrincipalID,
-			p.grantee_principal_id GranteePrincipalID,
-			user_name(p.grantor_principal_id) GrantorName,
-			user_name(p.grantee_principal_id) GranteeName,
-			case when p.minor_id > 0 then col_name(p.major_id, p.minor_id) end ColumnName,
-			iif(p.grantor_principal_id = isnull(t.principal_id, s.principal_id), 1, 0) IsOwnerGrant
-	from #SwapPairs sp
-		cross apply (values
-						(''S'', sp.SourceObjectID),
-						(''T'', sp.TargetObjectID)
-					) x(Side, ObjectID)
-		inner join sys.tables t on t.object_id = x.ObjectID
-		inner join sys.schemas s on s.schema_id = t.schema_id
-		inner join sys.database_permissions p on p.class = 1 and p.major_id = x.ObjectID
-	where p.state_desc in (''GRANT'', ''GRANT_WITH_GRANT_OPTION'', ''DENY'')
-		or (x.Side = ''S'' and p.state_desc = ''REVOKE'')
-),
-GrantChain as
-(
-	select	r.Side, r.major_id, r.minor_id, r.PermissionName, r.StateDesc, r.GrantorPrincipalID, r.GranteePrincipalID,
-			0 Depth,
-			cast(N'','' + cast(r.GrantorPrincipalID as nvarchar(20)) + N'','' + cast(r.GranteePrincipalID as nvarchar(20)) + N'','' as nvarchar(max)) Visited
-	from RawPerms r
-	where r.IsOwnerGrant = 1
-	union all
-	select	c.Side, c.major_id, c.minor_id, c.PermissionName, c.StateDesc, c.GrantorPrincipalID, c.GranteePrincipalID,
-			p.Depth + 1,
-			p.Visited + cast(c.GranteePrincipalID as nvarchar(20)) + N'',''
-	from GrantChain p
-		inner join RawPerms c on c.Side = p.Side
-			and c.major_id = p.major_id
-			and c.PermissionName = p.PermissionName
-			and c.GrantorPrincipalID = p.GranteePrincipalID
-			and c.IsOwnerGrant = 0
-			and (c.minor_id = p.minor_id or p.minor_id = 0)
-	where p.StateDesc = ''GRANT_WITH_GRANT_OPTION''
-		and p.Depth < 32
-		and charindex(N'','' + cast(c.GranteePrincipalID as nvarchar(20)) + N'','', p.Visited) = 0
-),
-PermDepth as
-(
-	select	Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID,
-			min(Depth) GrantDepth
-	from GrantChain
-	group by Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID
-)
-insert into #SwapPermissions(
-								Side, PairOrdinal, QuotedSource, StateDesc, PermissionName,
-								GranteeName, GrantorName, IsOwnerGrant, ColumnName, GrantDepth, MinorID
-							)
-	select	r.Side,
-			r.PairOrdinal,
-			r.QuotedSource,
-			r.StateDesc,
-			r.PermissionName,
-			r.GranteeName,
-			r.GrantorName,
-			r.IsOwnerGrant,
-			r.ColumnName,
-			isnull(d.GrantDepth, 999),
-			r.minor_id
-	from RawPerms r
-		left join PermDepth d on d.Side = r.Side
-			and d.major_id = r.major_id
-			and d.minor_id = r.minor_id
-			and d.PermissionName = r.PermissionName
-			and d.GrantorPrincipalID = r.GrantorPrincipalID
-			and d.GranteePrincipalID = r.GranteePrincipalID
-	order by r.Side,
-		r.PairOrdinal,
-		isnull(d.GrantDepth, 999),
-		r.minor_id,
-		case r.StateDesc when ''GRANT_WITH_GRANT_OPTION'' then 1 when ''GRANT'' then 2 when ''DENY'' then 3 else 4 end,
-		r.GranteePrincipalID,
-		r.GrantorPrincipalID,
-		r.PermissionName;
-
-update p
-	set SourceOwnerID = s.principal_id,
-		SourceOwnerName = case when s.principal_id is not null then user_name(s.principal_id) end,
-		TargetOwnerID = t.principal_id
-from #SwapPairs p
-	inner join sys.tables s on s.object_id = p.SourceObjectID
-	inner join sys.tables t on t.object_id = p.TargetObjectID;
 
 update p
 	set HasTargetIdentity = iif(ti.object_id is not null, 1, 0),
@@ -771,53 +676,7 @@ from #SwapPairs p
 		where IsDisabled = 1
 		order by Ordinal;
 
-	-- 11. Revoke staging-only permissions on replacements, restore explicit table ownership, and reapply source permissions before recreating triggers.
-	insert into #SwapScript (PartName, Definition)
-		select	'Revoke Target Permission',
-				N'revoke ' + lower(PermissionName)
-				+ N' on object::' + QuotedSource
-				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
-				+ N' from ' + quotename(GranteeName) + N' cascade'
-				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
-				+ N';'
-		from #SwapPermissions
-		where Side = 'T'
-		order by PairOrdinal, GrantDepth desc, MinorID desc, Ordinal;
-
-	insert into #SwapScript (PartName, Definition)
-		select	'Table Ownership',
-				N'alter authorization on object::' + QuotedSource
-				+ case
-					when SourceOwnerID is not null then N' to ' + quotename(SourceOwnerName)
-					else N' to schema owner'
-				end + N';'
-		from #SwapPairs
-		where isnull(SourceOwnerID, -1) <> isnull(TargetOwnerID, -1)
-		order by PairOrdinal;
-
-	insert into #SwapScript (PartName, Definition)
-		select	'Permission',
-				case StateDesc
-					when 'DENY' then N'deny '
-					when 'REVOKE' then N'revoke '
-					else N'grant '
-				end
-				+ lower(PermissionName)
-				+ N' on object::' + QuotedSource
-				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
-				+ iif(StateDesc = 'REVOKE', N' from ', N' to ') + quotename(GranteeName)
-				+ case StateDesc
-					when 'GRANT_WITH_GRANT_OPTION' then N' with grant option'
-					when 'REVOKE' then N' cascade'
-					else N''
-				end
-				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
-				+ N';'
-		from #SwapPermissions
-		where Side = 'S'
-		order by PairOrdinal, GrantDepth, MinorID, Ordinal;
-
-	-- 12. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, target binding, EXECUTE AS principal, disabled state, and order.
+	-- 11. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, target binding, EXECUTE AS principal, disabled state, and order.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add Trigger',
 				N'exec sys.sp_executesql N''set ansi_nulls ' + iif(UsesAnsiNulls = 1, N'on', N'off')
@@ -868,7 +727,7 @@ from #SwapPairs p
 		where o.IsSet = 1
 		order by t.Ordinal;
 
-	-- 13. Maintain identity seed continuity across all swapped tables.
+	-- 12. Maintain identity seed continuity across all swapped tables.
 	insert into #SwapScript (PartName, Definition)
 		select	'Identity Reseed',
 				N'dbcc checkident(N''' + replace(QuotedSource, N'''', N'''''') + N''', reseed, ' + cast(ReseedValue as nvarchar(40)) + N') with no_infomsgs;'

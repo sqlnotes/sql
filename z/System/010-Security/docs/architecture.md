@@ -15,7 +15,7 @@ The three `z.fn_BuildQueryCopy*` functions read security catalogs and return exe
 - `z.fn_BuildQueryCopyLoginPermission` scripts server-level permissions and server-role memberships (`sys.server_role_members`), substituting `@TargetLogin` when provided.
 - `z.fn_BuildQueryCopyUserPermission` scripts database-level permissions and database-role memberships (`sys.database_role_members`), substituting `@TargetUser` when provided.
 
-`z.usp_FixOrphanUser` and `z.usp_RemapUserToLogin` directly update current-database user-to-login mappings. `z.usp_ChangeServerRoleOwnerToSA` transfers ownership of user-defined server roles to `sa`.
+`z.usp_CopyObjectPermission` copies object/column permissions and optionally explicit ownership between schema-scoped objects in the current or specified `@DatabaseName` using additive merge (`@ReplaceExisting = 0`) or exact replace (`@ReplaceExisting = 1`) semantics. `z.usp_FixOrphanUser` and `z.usp_RemapUserToLogin` directly update current-database user-to-login mappings. `z.usp_ChangeServerRoleOwnerToSA` transfers ownership of user-defined server roles to `sa`.
 
 ## Version constraint
 

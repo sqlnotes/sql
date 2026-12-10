@@ -10,6 +10,7 @@ If a script is empty, check the source principal name and your metadata visibili
 - Both permission generators substitute `@TargetLogin` / `@TargetUser` (when supplied) in permission statements and role membership statements (`alter server role ... add member ...` and `alter role ... add member ...`).
 - `z.usp_ChangeServerRoleOwnerToSA` transfers ownership of non-fixed server roles to the login named `sa`; if `sa` has been renamed, the generated `alter authorization` statement will fail.
 - `z.usp_FixOrphanUser` remaps instance-authenticated `SQL_USER` principals whose SIDs differ from a same-named `SQL_LOGIN`.
+- `z.usp_CopyObjectPermission` does not start, commit, or roll back transactions (wrap calls in an explicit caller transaction when atomic rollback is needed), assumes standard SQL Server session settings (`SET ROWCOUNT 0`, `SET ANSI_NULL_DFLT_ON ON`), and maps column-level permissions by case-sensitive (`Latin1_General_100_BIN2`) column name (callers are responsible for keeping column casing consistent across source and target on case-insensitive databases). In additive mode (`@ReplaceExisting = 0`), `DENY` takes precedence over `GRANT` for the same `(principal, grantor, permission, column)`; when `@CopyOwnership = 1` and the source denies a principal that holds delegated downstream grants on the target, replaying the invalidated downstream grant fails natively.
 
 ## Version constraint
 

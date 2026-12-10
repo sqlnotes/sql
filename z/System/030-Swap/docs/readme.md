@@ -2,7 +2,7 @@
 
 [System documentation](../../docs/readme.md)
 
-Swap provides `z.usp_SwapTable` (single table) and `z.usp_SwapTables` (multi-table batch), standalone atomic table-swap procedures that replace existing tables with pre-populated replacement tables in a single caller-managed transaction while preserving constraint, index, foreign-key, trigger, identity, ownership, and permission definitions under the original tables' names.
+Swap provides `z.usp_SwapTable` (single table) and `z.usp_SwapTables` (multi-table batch), standalone atomic table-swap procedures that replace existing tables with pre-populated replacement tables in a single caller-managed transaction while preserving constraint, index, foreign-key, trigger, and identity definitions under the original tables' names. Copy object permissions and explicit ownership onto replacement tables beforehand with [`z.usp_CopyObjectPermission`](../../010-Security/docs/reference/z.usp_CopyObjectPermission.md).
 
 ## `z.usp_SwapTable`
 
@@ -18,7 +18,13 @@ exec z.usp_CopyTableSchema
 	@DataCompression = 'PAGE';
 -- ... copy data into dbo.Orders_tmp ...
 
--- 2. Preview the swap plan
+-- 2. Copy permissions and explicit ownership onto dbo.Orders_tmp before swapping
+exec z.usp_CopyObjectPermission
+	@SourceObject = N'dbo.Orders',
+	@TargetObject = N'dbo.Orders_tmp',
+	@ReplaceExisting = 1;
+
+-- 3. Preview the swap plan
 declare @BackupName nvarchar(128);
 exec z.usp_SwapTable
 	@TableName = N'dbo.Orders',
@@ -26,7 +32,7 @@ exec z.usp_SwapTable
 	@BackupTableName = @BackupName output,
 	@ShowPlan = 1;
 
--- 3. Execute atomic swap within a caller-managed transaction
+-- 4. Execute atomic swap within a caller-managed transaction
 begin try
 	begin tran;
 	exec z.usp_SwapTable
@@ -43,7 +49,7 @@ end catch;
 
 select @BackupName BackupTableName;
 
--- 4. Swap tables in another database on the same SQL Server instance
+-- 5. Swap tables in another database on the same SQL Server instance
 begin try
 	begin tran;
 	exec z.usp_SwapTable
@@ -65,7 +71,7 @@ end catch;
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `@TableName` | `nvarchar(max)` | *(required)* | Existing table (`A`) to replace in the target database (one- or two-part name). |
-| `@Replacement` | `nvarchar(max)` | *(required)* | Pre-populated replacement table (`A_tmp`) in the same schema of the target database with the intended columns and indexes (one- or two-part name; no inbound foreign keys, triggers, or schemabound objects referencing it). Any staging defaults, check constraints, outbound foreign keys, or staging-only permissions on `@Replacement` are cleared during the swap. |
+| `@Replacement` | `nvarchar(max)` | *(required)* | Pre-populated replacement table (`A_tmp`) in the same schema of the target database with the intended columns and indexes (one- or two-part name; no inbound foreign keys, triggers, or schemabound objects referencing it). Any staging defaults, check constraints, or outbound foreign keys on `@Replacement` are cleared during the swap; permissions and ownership already on `@Replacement` are preserved across `sp_rename`. |
 | `@BackupTableName` | `nvarchar(128)` `output` | `null` | Unqualified name (unquoted or single-part bracketed) for the renamed original table (`A_tmp1`). When `null` or blank, defaults to `<SourceTable>_Old_<yyyyMMddHHmmss>_<ffffff>` (UTC, truncating `<SourceTable>` to fit 128 characters) and returns the resolved name. Qualified names or names longer than 128 characters are rejected. |
 | `@DropBackupTable` | `bit` | `0` | When `0`, retains the renamed original table with renamed schema-scoped constraints and drops its DML triggers. When `1`, drops the backup table inside the transaction after removing its foreign keys. |
 | `@WithCheck` | `bit` | `1` | When `1`, recreates originally trusted enabled foreign keys and check constraints with `WITH CHECK` inside the transaction. When `0`, recreates them with `WITH NOCHECK`. |
@@ -82,7 +88,7 @@ end catch;
    - Renames `@TableName` to `@BackupTableName`, drops all outbound, self-referencing, and inbound foreign keys (along with any pre-existing outbound foreign keys on `@Replacement`), and either drops `@BackupTableName` (`@DropBackupTable = 1`) or renames its schema-scoped constraints (`PK`, `UQ`, `DF`, `CK`) and drops its DML triggers (`@DropBackupTable = 0`).
    - Drops any existing default and check constraints on `@Replacement`, and renames `@Replacement` to `@TableName`.
    - Renames matched primary keys, unique constraints, and non-constraint indexes (matching `INCLUDE` columns order-independently; unmatched extra indexes on the target keep their names) to the original table's exact names, and recreates all source default constraints with their original names and expressions.
-   - Recreates check constraints and outbound/self/inbound foreign keys (preserving trusted, untrusted, and disabled states), revokes staging-only permissions on `@Replacement`, restores explicit table ownership, reapplies table/column permissions (preserving delegated grantors for `REVOKE ... CASCADE`, `GRANT`, `GRANT ... WITH GRANT OPTION`, `DENY`, and column-level `REVOKE`), recreates DML triggers (preserving `ANSI_NULLS`, `QUOTED_IDENTIFIER`, `EXECUTE AS` principals, target binding, disabled state, and `First`/`Last` order), and maintains identity seed continuity (`DBCC CHECKIDENT`).
+   - Recreates check constraints and outbound/self/inbound foreign keys (preserving trusted, untrusted, and disabled states), recreates DML triggers (preserving `ANSI_NULLS`, `QUOTED_IDENTIFIER`, `EXECUTE AS` principals, target binding, disabled state, and `First`/`Last` order), and maintains identity seed continuity (`DBCC CHECKIDENT`).
 
 ## `z.usp_SwapTables`
 
@@ -151,15 +157,16 @@ select @BackupTables BackupTables;
    - Locks all sources, replacements, external inbound child tables, and external outbound parent tables in deterministic `object_id` order.
    - Renames all source tables to their backup names, drops all deduplicated foreign keys (self, internal, outbound, and inbound) once along with any pre-existing outbound foreign keys on replacements, and either drops backup tables (`@DropBackupTable = 1`) or renames their schema-scoped constraints and drops their DML triggers (`@DropBackupTable = 0`).
    - Drops existing replacement defaults and check constraints and renames replacements into place.
-   - Performs batch-wide two-phase index/PK/UQ renaming (matching `INCLUDE` columns order-independently), recreates defaults and check constraints, recreates all deduplicated foreign keys once against the final swapped table set, revokes staging-only permissions on replacements, restores explicit table ownership, reapplies table/column permissions (with delegated grantors), recreates DML triggers (preserving `EXECUTE AS` principals and verifying target binding), and restores identity seed continuity.
+   - Performs batch-wide two-phase index/PK/UQ renaming (matching `INCLUDE` columns order-independently), recreates defaults and check constraints, recreates all deduplicated foreign keys once against the final swapped table set, recreates DML triggers (preserving `EXECUTE AS` principals and verifying target binding), and restores identity seed continuity.
 
 ## Prerequisites & Limitations
 
 - Requires SQL Server 2019 (15.x) or later.
-- **Permissions**: Callers need `ALTER` on the schemas, swapped tables, and any external child tables with inbound foreign keys, plus `CONTROL` / `TAKE OWNERSHIP` (or `db_owner`) when restoring explicit ownership, replaying delegated permissions, recreating `EXECUTE AS` triggers, or reseeding identities with `DBCC CHECKIDENT`.
+- **Permissions and ownership**: Callers need `ALTER` on the schemas, swapped tables, and any external child tables with inbound foreign keys, plus `CONTROL` / `TAKE OWNERSHIP` (or `db_owner`) when recreating `EXECUTE AS` triggers or reseeding identities with `DBCC CHECKIDENT`. Neither swap procedure modifies table permissions or explicit ownership; call [`z.usp_CopyObjectPermission`](../../010-Security/docs/reference/z.usp_CopyObjectPermission.md) (`@ReplaceExisting = 1`) before swapping (either before or inside the swap transaction) so replacement tables carry the intended permissions and ownership across `sp_rename`—including before recreating `EXECUTE AS SELF` or ownership-chained triggers.
+- **Session settings**: Assumes standard SQL Server session defaults (`SET ROWCOUNT 0`, `SET ANSI_NULL_DFLT_ON ON`).
 - **Collation**: Assumes the database hosting `z.usp_SwapTable` and `z.usp_SwapTables` shares the server and `tempdb` collation. `@DatabaseName` may target a database with a different collation (including case-sensitive databases).
 - **Same schema only**: Cross-schema swaps are not supported; each source table and its replacement table must be in the same schema.
-- **Indexes**: Matched primary keys, unique constraints, and non-constraint indexes on the replacement table are renamed to the source table's exact names. Unmatched extra indexes on the replacement keep their names; indexes present only on the source table are not recreated automatically.
+- **Indexes**: Matched primary keys, unique constraints, and non-constraint indexes on the replacement table are renamed to the source table's exact names. Unmatched extra indexes on the replacement keep their names; if an unmatched extra index already uses the exact name of a matched source index, SQL Server raises native Error `15335` and the swap rolls back cleanly. Indexes present only on the source table are not recreated automatically.
 - **Extended properties**: Extended properties are not copied from the source table.
 - **Rename-restricted tables**: Tables that SQL Server forbids renaming with `sp_rename` (such as tables referenced by `WITH SCHEMABINDING` indexed views or functions, CDC-enabled tables, replication articles, or temporal tables) fail natively when `sp_rename` executes; drop and recreate indexed views around `z.usp_SwapTables` within the same caller transaction.
 - **Triggers**: Source tables with encrypted (`WITH ENCRYPTION`) or non-T-SQL (CLR) DML triggers are rejected before modifying any objects because their definitions cannot be scripted and recreated. DML triggers in non-default schemas must schema-qualify both trigger and target table names in their `CREATE TRIGGER` definition, and triggers previously renamed with `sp_rename` retain their original name inside `sys.sql_modules.definition`; both procedures verify trigger binding after recreation and roll back if a recreated trigger does not bind to the swapped table or cannot preserve its `EXECUTE AS` principal.

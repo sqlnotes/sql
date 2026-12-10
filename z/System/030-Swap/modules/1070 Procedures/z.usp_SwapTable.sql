@@ -7,7 +7,7 @@ Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/
 
 Atomically swaps a source table with a pre-populated replacement table within a
 caller-initiated transaction, preserving constraints, indexes, foreign keys, triggers,
-identity continuity, ownership, and permissions under the original table's names.
+and identity continuity under the original table's names.
 */
 create or alter procedure z.usp_SwapTable
 (
@@ -160,12 +160,10 @@ where t.object_id = object_id(@Replacement, N''U'');';
 	create table #SwapDefaults (Ordinal int identity(1, 1) not null primary key, ColumnName nvarchar(128) not null, SourceDefaultName nvarchar(128) not null, SourceDefinition nvarchar(max) not null);
 	create table #SwapTargetConstraints (Ordinal int identity(1, 1) not null primary key, ConstraintType char(1) not null, ConstraintName nvarchar(128) not null, RefObjectID int, RefSchema nvarchar(128), RefTable nvarchar(128));
 	create table #SwapTriggers (Ordinal int identity(1, 1) not null primary key, TriggerSchema nvarchar(128) not null, TriggerName nvarchar(128) not null, Definition nvarchar(max) not null, IsDisabled bit not null, UsesAnsiNulls bit not null, UsesQuotedIdentifier bit not null, ExecAsPrincipalID int, ExecAsUser nvarchar(128), FirstInsert bit not null, LastInsert bit not null, FirstUpdate bit not null, LastUpdate bit not null, FirstDelete bit not null, LastDelete bit not null);
-	create table #SwapPermissions (Ordinal int identity(1, 1) not null primary key, Side char(1) not null, StateDesc nvarchar(60) not null, PermissionName nvarchar(128) not null, GranteeName nvarchar(128) not null, GrantorName nvarchar(128), IsOwnerGrant bit not null, ColumnName nvarchar(128), GrantDepth int not null, MinorID int not null);
 	create table #SwapScript (Ordinal int identity(1, 1) not null primary key, PartName varchar(40) not null, Definition nvarchar(max) not null);
 
 	-- Collect metadata from source and target tables inside the target database.
-	declare	@SourceOwnerID int, @SourceOwnerName nvarchar(128), @TargetOwnerID int,
-			@HasTargetIdentity bit = 0, @IdentityIncrement decimal(38, 0),
+	declare	@HasTargetIdentity bit = 0, @IdentityIncrement decimal(38, 0),
 			@SourceLastValue decimal(38, 0), @SourceIdentCurrent decimal(38, 0),
 			@TargetLastValue decimal(38, 0), @TargetIdentCurrent decimal(38, 0),
 			@TargetIdentityMin decimal(38, 0), @TargetIdentityMax decimal(38, 0),
@@ -331,93 +329,6 @@ insert into #SwapTriggers(
 		and m.definition is not null
 	order by tr.object_id;
 
-;with RawPerms as
-(
-	select	x.Side,
-			p.major_id,
-			p.minor_id,
-			p.permission_name PermissionName,
-			p.state_desc StateDesc,
-			p.grantor_principal_id GrantorPrincipalID,
-			p.grantee_principal_id GranteePrincipalID,
-			user_name(p.grantor_principal_id) GrantorName,
-			user_name(p.grantee_principal_id) GranteeName,
-			case when p.minor_id > 0 then col_name(p.major_id, p.minor_id) end ColumnName,
-			iif(p.grantor_principal_id = isnull(t.principal_id, s.principal_id), 1, 0) IsOwnerGrant
-	from (values
-			(''S'', @SourceObjectID),
-			(''T'', @TargetObjectID)
-		 ) x(Side, ObjectID)
-		inner join sys.tables t on t.object_id = x.ObjectID
-		inner join sys.schemas s on s.schema_id = t.schema_id
-		inner join sys.database_permissions p on p.class = 1 and p.major_id = x.ObjectID
-	where p.state_desc in (''GRANT'', ''GRANT_WITH_GRANT_OPTION'', ''DENY'')
-		or (x.Side = ''S'' and p.state_desc = ''REVOKE'')
-),
-GrantChain as
-(
-	select	r.Side, r.major_id, r.minor_id, r.PermissionName, r.StateDesc, r.GrantorPrincipalID, r.GranteePrincipalID,
-			0 Depth,
-			cast(N'','' + cast(r.GrantorPrincipalID as nvarchar(20)) + N'','' + cast(r.GranteePrincipalID as nvarchar(20)) + N'','' as nvarchar(max)) Visited
-	from RawPerms r
-	where r.IsOwnerGrant = 1
-	union all
-	select	c.Side, c.major_id, c.minor_id, c.PermissionName, c.StateDesc, c.GrantorPrincipalID, c.GranteePrincipalID,
-			p.Depth + 1,
-			p.Visited + cast(c.GranteePrincipalID as nvarchar(20)) + N'',''
-	from GrantChain p
-		inner join RawPerms c on c.Side = p.Side
-			and c.major_id = p.major_id
-			and c.PermissionName = p.PermissionName
-			and c.GrantorPrincipalID = p.GranteePrincipalID
-			and c.IsOwnerGrant = 0
-			and (c.minor_id = p.minor_id or p.minor_id = 0)
-	where p.StateDesc = ''GRANT_WITH_GRANT_OPTION''
-		and p.Depth < 32
-		and charindex(N'','' + cast(c.GranteePrincipalID as nvarchar(20)) + N'','', p.Visited) = 0
-),
-PermDepth as
-(
-	select	Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID,
-			min(Depth) GrantDepth
-	from GrantChain
-	group by Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID
-)
-insert into #SwapPermissions(
-								Side, StateDesc, PermissionName, GranteeName, GrantorName,
-								IsOwnerGrant, ColumnName, GrantDepth, MinorID
-							)
-	select	r.Side,
-			r.StateDesc,
-			r.PermissionName,
-			r.GranteeName,
-			r.GrantorName,
-			r.IsOwnerGrant,
-			r.ColumnName,
-			isnull(d.GrantDepth, 999),
-			r.minor_id
-	from RawPerms r
-		left join PermDepth d on d.Side = r.Side
-			and d.major_id = r.major_id
-			and d.minor_id = r.minor_id
-			and d.PermissionName = r.PermissionName
-			and d.GrantorPrincipalID = r.GrantorPrincipalID
-			and d.GranteePrincipalID = r.GranteePrincipalID
-	order by r.Side,
-		isnull(d.GrantDepth, 999),
-		r.minor_id,
-		case r.StateDesc when ''GRANT_WITH_GRANT_OPTION'' then 1 when ''GRANT'' then 2 when ''DENY'' then 3 else 4 end,
-		r.GranteePrincipalID,
-		r.GrantorPrincipalID,
-		r.PermissionName;
-
-select	@SourceOwnerID = s.principal_id,
-		@SourceOwnerName = case when s.principal_id is not null then user_name(s.principal_id) end,
-		@TargetOwnerID = t.principal_id
-from sys.tables s
-	inner join sys.tables t on t.object_id = @TargetObjectID
-where s.object_id = @SourceObjectID;
-
 select	@HasTargetIdentity = iif(ti.object_id is not null, 1, 0),
 		@IdentityIncrement = convert(decimal(38, 0), isnull(ti.increment_value, si.increment_value)),
 		@SourceLastValue = convert(decimal(38, 0), si.last_value),
@@ -445,10 +356,9 @@ from sys.identity_columns si
 where si.object_id = @SourceObjectID;';
 
 	exec @DatabaseExecutor	@MetadataSQL,
-							N'@SourceObjectID int, @TargetObjectID int, @QuotedSource nvarchar(520), @QuotedTarget nvarchar(520), @SourceOwnerID int output, @SourceOwnerName nvarchar(128) output, @TargetOwnerID int output, @HasTargetIdentity bit output, @IdentityIncrement decimal(38, 0) output, @SourceLastValue decimal(38, 0) output, @SourceIdentCurrent decimal(38, 0) output, @TargetLastValue decimal(38, 0) output, @TargetIdentCurrent decimal(38, 0) output, @TargetIdentityMin decimal(38, 0) output, @TargetIdentityMax decimal(38, 0) output, @HasUnsupportedTrigger bit output',
+							N'@SourceObjectID int, @TargetObjectID int, @QuotedSource nvarchar(520), @QuotedTarget nvarchar(520), @HasTargetIdentity bit output, @IdentityIncrement decimal(38, 0) output, @SourceLastValue decimal(38, 0) output, @SourceIdentCurrent decimal(38, 0) output, @TargetLastValue decimal(38, 0) output, @TargetIdentCurrent decimal(38, 0) output, @TargetIdentityMin decimal(38, 0) output, @TargetIdentityMax decimal(38, 0) output, @HasUnsupportedTrigger bit output',
 							@SourceObjectID = @SourceObjectID, @TargetObjectID = @TargetObjectID,
 							@QuotedSource = @QuotedSource, @QuotedTarget = @QuotedTarget,
-							@SourceOwnerID = @SourceOwnerID output, @SourceOwnerName = @SourceOwnerName output, @TargetOwnerID = @TargetOwnerID output,
 							@HasTargetIdentity = @HasTargetIdentity output, @IdentityIncrement = @IdentityIncrement output,
 							@SourceLastValue = @SourceLastValue output, @SourceIdentCurrent = @SourceIdentCurrent output,
 							@TargetLastValue = @TargetLastValue output, @TargetIdentCurrent = @TargetIdentCurrent output,
@@ -656,53 +566,7 @@ where si.object_id = @SourceObjectID;';
 		where IsDisabled = 1
 		order by Ordinal;
 
-	-- 11. Revoke staging-only permissions on replacement, restore explicit table ownership, and reapply source permissions before recreating triggers.
-	insert into #SwapScript (PartName, Definition)
-		select	'Revoke Target Permission',
-				N'revoke ' + lower(PermissionName)
-				+ N' on object::' + @QuotedSource
-				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
-				+ N' from ' + quotename(GranteeName) + N' cascade'
-				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
-				+ N';'
-		from #SwapPermissions
-		where Side = 'T'
-		order by GrantDepth desc, MinorID desc, Ordinal;
-
-	if isnull(@SourceOwnerID, -1) <> isnull(@TargetOwnerID, -1)
-		insert into #SwapScript (PartName, Definition)
-			values (
-						'Table Ownership',
-						N'alter authorization on object::' + @QuotedSource
-						+ case
-							when @SourceOwnerID is not null then N' to ' + quotename(@SourceOwnerName)
-							else N' to schema owner'
-						end + N';'
-					);
-
-	insert into #SwapScript (PartName, Definition)
-		select	'Permission',
-				case StateDesc
-					when 'DENY' then N'deny '
-					when 'REVOKE' then N'revoke '
-					else N'grant '
-				end
-				+ lower(PermissionName)
-				+ N' on object::' + @QuotedSource
-				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
-				+ iif(StateDesc = 'REVOKE', N' from ', N' to ') + quotename(GranteeName)
-				+ case StateDesc
-					when 'GRANT_WITH_GRANT_OPTION' then N' with grant option'
-					when 'REVOKE' then N' cascade'
-					else N''
-				end
-				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
-				+ N';'
-		from #SwapPermissions
-		where Side = 'S'
-		order by GrantDepth, MinorID, Ordinal;
-
-	-- 12. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, target binding, EXECUTE AS principal, disabled state, and order.
+	-- 11. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, target binding, EXECUTE AS principal, disabled state, and order.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add Trigger',
 				N'exec sys.sp_executesql N''set ansi_nulls ' + iif(UsesAnsiNulls = 1, N'on', N'off')
@@ -753,7 +617,7 @@ where si.object_id = @SourceObjectID;';
 		where o.IsSet = 1
 		order by t.Ordinal;
 
-	-- 13. Maintain identity seed continuity (handles deleted tail rows, emptied tables, and explicitly reseeded tables).
+	-- 12. Maintain identity seed continuity (handles deleted tail rows, emptied tables, and explicitly reseeded tables).
 	if @ReseedValue is not null
 		insert into #SwapScript (PartName, Definition)
 			values ('Identity Reseed', N'dbcc checkident(N''' + replace(@QuotedSource, N'''', N'''''') + N''', reseed, ' + cast(@ReseedValue as nvarchar(40)) + N') with no_infomsgs;');
