@@ -5,14 +5,14 @@ Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_SwapTable.sql
 Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md
 
-Atomically swaps a source table with a pre-populated target table within a caller-initiated
-transaction, preserving constraints, indexes, foreign keys, triggers, identity continuity,
-and permissions under the original table's names.
+Atomically swaps a source table with a pre-populated replacement table within a
+caller-initiated transaction, preserving constraints, indexes, foreign keys, triggers,
+identity continuity, ownership, and permissions under the original table's names.
 */
 create or alter procedure z.usp_SwapTable
 (
-	@TableName nvarchar(256),
-	@Replacement nvarchar(256),
+	@TableName nvarchar(max),
+	@Replacement nvarchar(max),
 	@BackupTableName nvarchar(128) = null output,
 	@DropBackupTable bit = 0,
 	@WithCheck bit = 1,
@@ -42,7 +42,7 @@ begin
 		if @UnquotedDatabaseName is not null and datalength(@UnquotedDatabaseName) <= 256
 			select	@TargetDatabase = d.name
 			from sys.databases d
-			where d.name = @UnquotedDatabaseName collate catalog_default
+			where d.name = @UnquotedDatabaseName
 				and datalength(d.name) = datalength(@UnquotedDatabaseName)
 				and d.state = 0
 				and has_dbaccess(d.name) = 1;
@@ -50,7 +50,7 @@ begin
 		if @TargetDatabase is null and datalength(@DatabaseName) <= 256
 			select	@TargetDatabase = d.name
 			from sys.databases d
-			where d.name = @DatabaseName collate catalog_default
+			where d.name = @DatabaseName
 				and datalength(d.name) = datalength(@DatabaseName)
 				and d.state = 0
 				and has_dbaccess(d.name) = 1;
@@ -78,28 +78,28 @@ begin
 		throw 50000, '@Replacement must identify an existing user table in the target database.', 1;
 
 	declare	@SourceObjectID int, @TargetObjectID int,
-			@SrcSchemaID int, @TgtSchemaID int,
-			@SrcSchema sysname, @SrcTable sysname,
-			@TgtSchema sysname, @TgtTable sysname;
+			@SourceSchemaID int, @TargetSchemaID int,
+			@SourceSchema sysname, @SourceTable sysname,
+			@TargetTable sysname;
 
 	declare	@ResolveSQL nvarchar(max) = N'
-select	@SourceObjectID = t.object_id, @SrcSchemaID = t.schema_id,
-		@SrcSchema = schema_name(t.schema_id), @SrcTable = t.name
+select	@SourceObjectID = t.object_id, @SourceSchemaID = t.schema_id,
+		@SourceSchema = schema_name(t.schema_id), @SourceTable = t.name
 from sys.tables t
 where t.object_id = object_id(@TableName, N''U'');
 
-select	@TargetObjectID = t.object_id, @TgtSchemaID = t.schema_id,
-		@TgtSchema = schema_name(t.schema_id), @TgtTable = t.name
+select	@TargetObjectID = t.object_id, @TargetSchemaID = t.schema_id,
+		@TargetTable = t.name
 from sys.tables t
 where t.object_id = object_id(@Replacement, N''U'');';
 
 	exec @DatabaseExecutor	@ResolveSQL,
-							N'@TableName nvarchar(256), @Replacement nvarchar(256), @SourceObjectID int output, @TargetObjectID int output, @SrcSchemaID int output, @TgtSchemaID int output, @SrcSchema sysname output, @SrcTable sysname output, @TgtSchema sysname output, @TgtTable sysname output',
+							N'@TableName nvarchar(max), @Replacement nvarchar(max), @SourceObjectID int output, @TargetObjectID int output, @SourceSchemaID int output, @TargetSchemaID int output, @SourceSchema sysname output, @SourceTable sysname output, @TargetTable sysname output',
 							@TableName = @TableName, @Replacement = @Replacement,
 							@SourceObjectID = @SourceObjectID output, @TargetObjectID = @TargetObjectID output,
-							@SrcSchemaID = @SrcSchemaID output, @TgtSchemaID = @TgtSchemaID output,
-							@SrcSchema = @SrcSchema output, @SrcTable = @SrcTable output,
-							@TgtSchema = @TgtSchema output, @TgtTable = @TgtTable output;
+							@SourceSchemaID = @SourceSchemaID output, @TargetSchemaID = @TargetSchemaID output,
+							@SourceSchema = @SourceSchema output, @SourceTable = @SourceTable output,
+							@TargetTable = @TargetTable output;
 
 	if @SourceObjectID is null
 		throw 50000, '@TableName must identify an existing user table in the target database.', 1;
@@ -107,6 +107,8 @@ where t.object_id = object_id(@Replacement, N''U'');';
 		throw 50000, '@Replacement must identify an existing user table in the target database.', 1;
 	if @SourceObjectID = @TargetObjectID
 		throw 50000, '@TableName and @Replacement must be different tables.', 1;
+	if @SourceSchemaID <> @TargetSchemaID
+		throw 50000, '@TableName and @Replacement must be in the same schema.', 1;
 
 	declare	@UtcNow datetime2(6) = sysutcdatetime(),
 			@UtcStamp nvarchar(22);
@@ -117,8 +119,8 @@ where t.object_id = object_id(@Replacement, N''U'');';
 	select	@BackupTableName = nullif(trim(@BackupTableName), N'');
 	if @BackupTableName is null
 	begin
-		declare @BackupSuffix nvarchar(30) = N'_Old_' + @UtcStamp;
-		select	@BackupTableName = left(@SrcTable, 128 - len(@BackupSuffix)) + @BackupSuffix;
+		declare	@BackupSuffix nvarchar(30) = N'_Old_' + @UtcStamp;
+		select	@BackupTableName = left(@SourceTable, 128 - len(@BackupSuffix)) + @BackupSuffix;
 	end
 	else
 	begin
@@ -129,10 +131,9 @@ where t.object_id = object_id(@Replacement, N''U'');';
 			throw 50000, '@BackupTableName is invalid.', 1;
 	end;
 
-	declare	@QuotedSource nvarchar(520) = quotename(@SrcSchema) + N'.' + quotename(@SrcTable),
-			@QuotedTarget nvarchar(520) = quotename(@TgtSchema) + N'.' + quotename(@TgtTable),
-			@QuotedBackup nvarchar(520) = quotename(@SrcSchema) + N'.' + quotename(@BackupTableName),
-			@QuotedTargetInSrcSchema nvarchar(520) = quotename(@SrcSchema) + N'.' + quotename(@TgtTable);
+	declare	@QuotedSource nvarchar(520) = quotename(@SourceSchema) + N'.' + quotename(@SourceTable),
+			@QuotedTarget nvarchar(520) = quotename(@SourceSchema) + N'.' + quotename(@TargetTable),
+			@QuotedBackup nvarchar(520) = quotename(@SourceSchema) + N'.' + quotename(@BackupTableName);
 
 	declare	@BackupObjectID int;
 	exec @DatabaseExecutor	N'select @BackupObjectID = object_id(@QuotedBackup);',
@@ -141,31 +142,38 @@ where t.object_id = object_id(@Replacement, N''U'');';
 	if @BackupObjectID is not null
 		throw 50000, 'Backup table name already exists in the source schema.', 1;
 
-	-- Lock source and target upfront during execution so metadata and identity last_value are read consistently.
+	-- Lock source and target in deterministic object_id order before reading metadata and identity values.
 	if isnull(@ShowPlan, 0) = 0
 	begin
-		declare @PreLockSQL nvarchar(max) = N'declare @LockDummy int; select top (0) @LockDummy = 1 from ' + @QuotedSource + N' with (tablockx, holdlock); select top (0) @LockDummy = 1 from ' + @QuotedTarget + N' with (tablockx, holdlock);';
+		declare	@FirstLockTable nvarchar(520) = iif(@SourceObjectID < @TargetObjectID, @QuotedSource, @QuotedTarget),
+				@SecondLockTable nvarchar(520) = iif(@SourceObjectID < @TargetObjectID, @QuotedTarget, @QuotedSource);
+		declare	@PreLockSQL nvarchar(max) = N'declare @LockDummy int; '
+											+ N'select top (0) @LockDummy = 1 from ' + @FirstLockTable + N' with (tablockx, holdlock); '
+											+ N'select top (0) @LockDummy = 1 from ' + @SecondLockTable + N' with (tablockx, holdlock);';
 		exec @DatabaseExecutor @PreLockSQL;
 	end;
 
-	create table #SwapFKs (Ordinal int identity(1, 1) not null primary key, Kind varchar(10) collate database_default not null, OrigName nvarchar(128) collate database_default not null, ParentObjectID int not null, ParentSchema nvarchar(128) collate database_default not null, ParentTable nvarchar(128) collate database_default not null, RefSchema nvarchar(128) collate database_default not null, RefTable nvarchar(128) collate database_default not null, ParentCols nvarchar(max) collate database_default not null, RefCols nvarchar(max) collate database_default not null, DeleteAction varchar(60) collate database_default not null, UpdateAction varchar(60) collate database_default not null, IsNotForReplication bit not null, IsDisabled bit not null, IsNotTrusted bit not null);
-	create table #SwapChecks (Ordinal int identity(1, 1) not null primary key, OrigName nvarchar(128) collate database_default not null, Definition nvarchar(max) collate database_default not null, IsNotForReplication bit not null, IsDisabled bit not null, IsNotTrusted bit not null);
-	create table #SwapOldConstraints (Ordinal int identity(1, 1) not null primary key, SchemaName nvarchar(128) collate database_default not null, OrigName nvarchar(128) collate database_default not null, TempOldName nvarchar(128) collate database_default);
-	create table #SwapIndexMap (Ordinal int identity(1, 1) not null primary key, SourceIndexName nvarchar(128) collate database_default not null, TargetIndexName nvarchar(128) collate database_default not null, TempRename nvarchar(128) collate database_default, IsConstraint bit not null);
-	create table #SwapDefaults (Ordinal int identity(1, 1) not null primary key, ColumnName nvarchar(128) collate database_default not null, SourceDefaultName nvarchar(128) collate database_default not null, SourceDefinition nvarchar(max) collate database_default not null);
-	create table #SwapTargetDefaults (Ordinal int identity(1, 1) not null primary key, DefaultName nvarchar(128) collate database_default not null);
-	create table #SwapTriggers (Ordinal int identity(1, 1) not null primary key, TriggerSchema nvarchar(128) collate database_default not null, TriggerName nvarchar(128) collate database_default not null, Definition nvarchar(max) collate database_default not null, IsDisabled bit not null, UsesAnsiNulls bit not null, UsesQuotedIdentifier bit not null, FirstInsert bit not null, LastInsert bit not null, FirstUpdate bit not null, LastUpdate bit not null, FirstDelete bit not null, LastDelete bit not null);
-	create table #SwapPermissions (Ordinal int identity(1, 1) not null primary key, StateDesc nvarchar(60) collate database_default not null, PermissionName nvarchar(128) collate database_default not null, GranteeName nvarchar(128) collate database_default not null, ColumnName nvarchar(128) collate database_default);
-	create table #SwapScript (Ordinal int identity(1, 1) not null primary key, PartName varchar(40) collate database_default not null, Definition nvarchar(max) collate database_default not null);
+	create table #SwapFKs (Ordinal int identity(1, 1) not null primary key, Kind varchar(10) not null, OrigName nvarchar(128) not null, ParentObjectID int not null, ParentSchema nvarchar(128) not null, ParentTable nvarchar(128) not null, RefObjectID int not null, RefSchema nvarchar(128) not null, RefTable nvarchar(128) not null, ParentCols nvarchar(max) not null, RefCols nvarchar(max) not null, DeleteAction varchar(60) not null, UpdateAction varchar(60) not null, IsNotForReplication bit not null, IsDisabled bit not null, IsNotTrusted bit not null);
+	create table #SwapChecks (Ordinal int identity(1, 1) not null primary key, OrigName nvarchar(128) not null, Definition nvarchar(max) not null, IsNotForReplication bit not null, IsDisabled bit not null, IsNotTrusted bit not null);
+	create table #SwapOldConstraints (Ordinal int identity(1, 1) not null primary key, SchemaName nvarchar(128) not null, OrigName nvarchar(128) not null, TempOldName nvarchar(128));
+	create table #SwapIndexMap (Ordinal int identity(1, 1) not null primary key, SourceIndexName nvarchar(128) not null, TargetIndexName nvarchar(128) not null, TempRename nvarchar(128), IsConstraint bit not null);
+	create table #SwapDefaults (Ordinal int identity(1, 1) not null primary key, ColumnName nvarchar(128) not null, SourceDefaultName nvarchar(128) not null, SourceDefinition nvarchar(max) not null);
+	create table #SwapTargetConstraints (Ordinal int identity(1, 1) not null primary key, ConstraintType char(1) not null, ConstraintName nvarchar(128) not null, RefObjectID int, RefSchema nvarchar(128), RefTable nvarchar(128));
+	create table #SwapTriggers (Ordinal int identity(1, 1) not null primary key, TriggerSchema nvarchar(128) not null, TriggerName nvarchar(128) not null, Definition nvarchar(max) not null, IsDisabled bit not null, UsesAnsiNulls bit not null, UsesQuotedIdentifier bit not null, ExecAsPrincipalID int, ExecAsUser nvarchar(128), FirstInsert bit not null, LastInsert bit not null, FirstUpdate bit not null, LastUpdate bit not null, FirstDelete bit not null, LastDelete bit not null);
+	create table #SwapPermissions (Ordinal int identity(1, 1) not null primary key, Side char(1) not null, StateDesc nvarchar(60) not null, PermissionName nvarchar(128) not null, GranteeName nvarchar(128) not null, GrantorName nvarchar(128), IsOwnerGrant bit not null, ColumnName nvarchar(128), GrantDepth int not null, MinorID int not null);
+	create table #SwapScript (Ordinal int identity(1, 1) not null primary key, PartName varchar(40) not null, Definition nvarchar(max) not null);
 
 	-- Collect metadata from source and target tables inside the target database.
-	declare	@IdentityIncrement decimal(38, 0), @SourceLastValue decimal(38, 0),
-			@TargetLastValue decimal(38, 0), @ReseedValue decimal(38, 0),
-			@HasUnsupportedTrigger bit,
+	declare	@SourceOwnerID int, @SourceOwnerName nvarchar(128), @TargetOwnerID int,
+			@HasTargetIdentity bit = 0, @IdentityIncrement decimal(38, 0),
+			@SourceLastValue decimal(38, 0), @SourceIdentCurrent decimal(38, 0),
+			@TargetLastValue decimal(38, 0), @TargetIdentCurrent decimal(38, 0),
+			@TargetIdentityMin decimal(38, 0), @TargetIdentityMax decimal(38, 0),
+			@ReseedValue decimal(38, 0), @HasUnsupportedTrigger bit,
 			@MetadataSQL nvarchar(max) = N'
 insert into #SwapFKs(
 						Kind, OrigName, ParentObjectID, ParentSchema, ParentTable,
-						RefSchema, RefTable, ParentCols, RefCols, DeleteAction, UpdateAction,
+						RefObjectID, RefSchema, RefTable, ParentCols, RefCols, DeleteAction, UpdateAction,
 						IsNotForReplication, IsDisabled, IsNotTrusted
 					)
 	select	case
@@ -177,6 +185,7 @@ insert into #SwapFKs(
 			fk.parent_object_id,
 			object_schema_name(fk.parent_object_id),
 			object_name(fk.parent_object_id),
+			fk.referenced_object_id,
 			object_schema_name(fk.referenced_object_id),
 			object_name(fk.referenced_object_id),
 			c.ParentCols,
@@ -193,8 +202,8 @@ insert into #SwapFKs(
 						from sys.foreign_key_columns fkc
 						where fkc.constraint_object_id = fk.object_id
 					) c
-	where fk.parent_object_id = @SourceObjectID
-		or fk.referenced_object_id = @SourceObjectID
+	where (fk.parent_object_id = @SourceObjectID or fk.referenced_object_id = @SourceObjectID)
+		and fk.parent_object_id <> @TargetObjectID
 	order by fk.object_id;
 
 insert into #SwapChecks (OrigName, Definition, IsNotForReplication, IsDisabled, IsNotTrusted)
@@ -210,19 +219,41 @@ insert into #SwapOldConstraints (SchemaName, OrigName)
 		and o.type in (''PK'', ''UQ'', ''D'', ''C'')
 	order by o.object_id;
 
-;with Idx as
+;with IdxKeys as
+(
+	select	ic.object_id, ic.index_id,
+			string_agg(cast(quotename(col_name(ic.object_id, ic.column_id)) + iif(i.type in (1, 2), iif(ic.is_descending_key = 1, N'' desc'', N'' asc''), N'''') as nvarchar(max)), N'','') within group (order by ic.key_ordinal, ic.index_column_id) KeyCols
+	from sys.indexes i
+		inner join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id
+	where i.object_id in (@SourceObjectID, @TargetObjectID)
+		and i.index_id > 0
+		and (ic.key_ordinal > 0 or i.type = 3)
+	group by ic.object_id, ic.index_id
+),
+IdxInc as
+(
+	select	ic.object_id, ic.index_id,
+			string_agg(cast(quotename(col_name(ic.object_id, ic.column_id)) as nvarchar(max)), N'','') within group (order by col_name(ic.object_id, ic.column_id)) IncCols
+	from sys.indexes i
+		inner join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id
+	where i.object_id in (@SourceObjectID, @TargetObjectID)
+		and i.index_id > 0
+		and (ic.is_included_column = 1 or i.type = 6)
+	group by ic.object_id, ic.index_id
+),
+Idx as
 (
 	select	i.object_id, i.index_id, i.name IndexName, i.type, i.is_primary_key, i.is_unique_constraint, i.is_unique,
 			isnull(i.filter_definition, N'''') FilterDef,
 			isnull(xi.xml_index_type_description + isnull(N''_'' + xi.secondary_type_desc, N''''), N'''') XmlType,
-			isnull(string_agg(case when ic.key_ordinal > 0 or i.type = 3 then cast(quotename(col_name(ic.object_id, ic.column_id)) + iif(i.type in (1, 2), iif(ic.is_descending_key = 1, N'' desc'', N'' asc''), N'''') as nvarchar(max)) end, N'','') within group (order by ic.key_ordinal, ic.index_column_id), N'''') KeyCols,
-			isnull(string_agg(case when ic.is_included_column = 1 or i.type = 6 then cast(quotename(col_name(ic.object_id, ic.column_id)) as nvarchar(max)) end, N'','') within group (order by ic.key_ordinal, ic.index_column_id), N'''') IncCols
+			isnull(kc.KeyCols, N'''') KeyCols,
+			isnull(inc.IncCols, N'''') IncCols
 	from sys.indexes i
 		left join sys.xml_indexes xi on xi.object_id = i.object_id and xi.index_id = i.index_id
-		left join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id
+		left join IdxKeys kc on kc.object_id = i.object_id and kc.index_id = i.index_id
+		left join IdxInc inc on inc.object_id = i.object_id and inc.index_id = i.index_id
 	where i.object_id in (@SourceObjectID, @TargetObjectID)
 		and i.index_id > 0
-	group by i.object_id, i.index_id, i.name, i.type, i.is_primary_key, i.is_unique_constraint, i.is_unique, i.filter_definition, xi.xml_index_type_description, xi.secondary_type_desc
 ),
 IdxRanked as
 (
@@ -253,11 +284,17 @@ insert into #SwapDefaults (ColumnName, SourceDefaultName, SourceDefinition)
 	where sd.parent_object_id = @SourceObjectID
 	order by sd.parent_column_id;
 
-insert into #SwapTargetDefaults (DefaultName)
-	select	td.name
-	from sys.default_constraints td
-	where td.parent_object_id = @TargetObjectID
-	order by td.parent_column_id;
+insert into #SwapTargetConstraints (ConstraintType, ConstraintName, RefObjectID, RefSchema, RefTable)
+	select	o.type,
+			o.name,
+			fk.referenced_object_id,
+			object_schema_name(fk.referenced_object_id),
+			object_name(fk.referenced_object_id)
+	from sys.objects o
+		left join sys.foreign_keys fk on fk.object_id = o.object_id
+	where o.parent_object_id = @TargetObjectID
+		and o.type in (''F'', ''C'', ''D'')
+	order by o.object_id;
 
 select	@HasUnsupportedTrigger = iif(exists (
 												select	1
@@ -270,7 +307,7 @@ select	@HasUnsupportedTrigger = iif(exists (
 
 insert into #SwapTriggers(
 							TriggerSchema, TriggerName, Definition, IsDisabled,
-							UsesAnsiNulls, UsesQuotedIdentifier,
+							UsesAnsiNulls, UsesQuotedIdentifier, ExecAsPrincipalID, ExecAsUser,
 							FirstInsert, LastInsert, FirstUpdate, LastUpdate, FirstDelete, LastDelete
 						)
 	select	object_schema_name(tr.object_id),
@@ -279,6 +316,8 @@ insert into #SwapTriggers(
 			tr.is_disabled,
 			m.uses_ansi_nulls,
 			m.uses_quoted_identifier,
+			m.execute_as_principal_id,
+			case when m.execute_as_principal_id > 0 then user_name(m.execute_as_principal_id) end,
 			isnull(objectproperty(tr.object_id, ''ExecIsFirstInsertTrigger''), 0),
 			isnull(objectproperty(tr.object_id, ''ExecIsLastInsertTrigger''), 0),
 			isnull(objectproperty(tr.object_id, ''ExecIsFirstUpdateTrigger''), 0),
@@ -292,35 +331,128 @@ insert into #SwapTriggers(
 		and m.definition is not null
 	order by tr.object_id;
 
-insert into #SwapPermissions (StateDesc, PermissionName, GranteeName, ColumnName)
-	select	p.state_desc,
-			p.permission_name,
-			user_name(p.grantee_principal_id),
-			case when p.minor_id > 0 then col_name(p.major_id, p.minor_id) end
-	from sys.database_permissions p
-	where p.class = 1
-		and p.major_id = @SourceObjectID
-		and p.state_desc in (''GRANT'', ''GRANT_WITH_GRANT_OPTION'', ''DENY'', ''REVOKE'')
-	order by p.grantee_principal_id, p.minor_id,
-		case p.state_desc when ''GRANT'' then 1 when ''GRANT_WITH_GRANT_OPTION'' then 2 when ''DENY'' then 3 else 4 end,
-		p.permission_name;
+;with RawPerms as
+(
+	select	x.Side,
+			p.major_id,
+			p.minor_id,
+			p.permission_name PermissionName,
+			p.state_desc StateDesc,
+			p.grantor_principal_id GrantorPrincipalID,
+			p.grantee_principal_id GranteePrincipalID,
+			user_name(p.grantor_principal_id) GrantorName,
+			user_name(p.grantee_principal_id) GranteeName,
+			case when p.minor_id > 0 then col_name(p.major_id, p.minor_id) end ColumnName,
+			iif(p.grantor_principal_id = isnull(t.principal_id, s.principal_id), 1, 0) IsOwnerGrant
+	from (values
+			(''S'', @SourceObjectID),
+			(''T'', @TargetObjectID)
+		 ) x(Side, ObjectID)
+		inner join sys.tables t on t.object_id = x.ObjectID
+		inner join sys.schemas s on s.schema_id = t.schema_id
+		inner join sys.database_permissions p on p.class = 1 and p.major_id = x.ObjectID
+	where p.state_desc in (''GRANT'', ''GRANT_WITH_GRANT_OPTION'', ''DENY'')
+		or (x.Side = ''S'' and p.state_desc = ''REVOKE'')
+),
+GrantChain as
+(
+	select	r.Side, r.major_id, r.minor_id, r.PermissionName, r.StateDesc, r.GrantorPrincipalID, r.GranteePrincipalID,
+			0 Depth,
+			cast(N'','' + cast(r.GrantorPrincipalID as nvarchar(20)) + N'','' + cast(r.GranteePrincipalID as nvarchar(20)) + N'','' as nvarchar(max)) Visited
+	from RawPerms r
+	where r.IsOwnerGrant = 1
+	union all
+	select	c.Side, c.major_id, c.minor_id, c.PermissionName, c.StateDesc, c.GrantorPrincipalID, c.GranteePrincipalID,
+			p.Depth + 1,
+			p.Visited + cast(c.GranteePrincipalID as nvarchar(20)) + N'',''
+	from GrantChain p
+		inner join RawPerms c on c.Side = p.Side
+			and c.major_id = p.major_id
+			and c.PermissionName = p.PermissionName
+			and c.GrantorPrincipalID = p.GranteePrincipalID
+			and c.IsOwnerGrant = 0
+			and (c.minor_id = p.minor_id or p.minor_id = 0)
+	where p.StateDesc = ''GRANT_WITH_GRANT_OPTION''
+		and p.Depth < 32
+		and charindex(N'','' + cast(c.GranteePrincipalID as nvarchar(20)) + N'','', p.Visited) = 0
+),
+PermDepth as
+(
+	select	Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID,
+			min(Depth) GrantDepth
+	from GrantChain
+	group by Side, major_id, minor_id, PermissionName, GrantorPrincipalID, GranteePrincipalID
+)
+insert into #SwapPermissions(
+								Side, StateDesc, PermissionName, GranteeName, GrantorName,
+								IsOwnerGrant, ColumnName, GrantDepth, MinorID
+							)
+	select	r.Side,
+			r.StateDesc,
+			r.PermissionName,
+			r.GranteeName,
+			r.GrantorName,
+			r.IsOwnerGrant,
+			r.ColumnName,
+			isnull(d.GrantDepth, 999),
+			r.minor_id
+	from RawPerms r
+		left join PermDepth d on d.Side = r.Side
+			and d.major_id = r.major_id
+			and d.minor_id = r.minor_id
+			and d.PermissionName = r.PermissionName
+			and d.GrantorPrincipalID = r.GrantorPrincipalID
+			and d.GranteePrincipalID = r.GranteePrincipalID
+	order by r.Side,
+		isnull(d.GrantDepth, 999),
+		r.minor_id,
+		case r.StateDesc when ''GRANT_WITH_GRANT_OPTION'' then 1 when ''GRANT'' then 2 when ''DENY'' then 3 else 4 end,
+		r.GranteePrincipalID,
+		r.GrantorPrincipalID,
+		r.PermissionName;
 
-select	@IdentityIncrement = convert(decimal(38, 0), increment_value),
-		@SourceLastValue = convert(decimal(38, 0), last_value)
-from sys.identity_columns
-where object_id = @SourceObjectID;
+select	@SourceOwnerID = s.principal_id,
+		@SourceOwnerName = case when s.principal_id is not null then user_name(s.principal_id) end,
+		@TargetOwnerID = t.principal_id
+from sys.tables s
+	inner join sys.tables t on t.object_id = @TargetObjectID
+where s.object_id = @SourceObjectID;
 
-if @SourceLastValue is not null
-	select	@TargetLastValue = convert(decimal(38, 0), last_value)
-	from sys.identity_columns
-	where object_id = @TargetObjectID;';
+select	@HasTargetIdentity = iif(ti.object_id is not null, 1, 0),
+		@IdentityIncrement = convert(decimal(38, 0), isnull(ti.increment_value, si.increment_value)),
+		@SourceLastValue = convert(decimal(38, 0), si.last_value),
+		@SourceIdentCurrent = case when si.last_value is null then convert(decimal(38, 0), ident_current(@QuotedSource)) end,
+		@TargetLastValue = convert(decimal(38, 0), ti.last_value),
+		@TargetIdentCurrent = case when ti.object_id is not null and ti.last_value is null then convert(decimal(38, 0), ident_current(@QuotedTarget)) end,
+		@TargetIdentityMin = case
+								when ti.object_id is null then null
+								when type_name(ti.system_type_id) = N''tinyint'' then cast(0 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''smallint'' then cast(-32768 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''int'' then cast(-2147483648 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''bigint'' then cast(-9223372036854775808 as decimal(38, 0))
+								else -cast(replicate(N''9'', ti.precision) as decimal(38, 0))
+							end,
+		@TargetIdentityMax = case
+								when ti.object_id is null then null
+								when type_name(ti.system_type_id) = N''tinyint'' then cast(255 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''smallint'' then cast(32767 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''int'' then cast(2147483647 as decimal(38, 0))
+								when type_name(ti.system_type_id) = N''bigint'' then cast(9223372036854775807 as decimal(38, 0))
+								else cast(replicate(N''9'', ti.precision) as decimal(38, 0))
+							end
+from sys.identity_columns si
+	left join sys.identity_columns ti on ti.object_id = @TargetObjectID
+where si.object_id = @SourceObjectID;';
 
 	exec @DatabaseExecutor	@MetadataSQL,
-							N'@SourceObjectID int, @TargetObjectID int, @IdentityIncrement decimal(38, 0) output, @SourceLastValue decimal(38, 0) output, @TargetLastValue decimal(38, 0) output, @HasUnsupportedTrigger bit output',
+							N'@SourceObjectID int, @TargetObjectID int, @QuotedSource nvarchar(520), @QuotedTarget nvarchar(520), @SourceOwnerID int output, @SourceOwnerName nvarchar(128) output, @TargetOwnerID int output, @HasTargetIdentity bit output, @IdentityIncrement decimal(38, 0) output, @SourceLastValue decimal(38, 0) output, @SourceIdentCurrent decimal(38, 0) output, @TargetLastValue decimal(38, 0) output, @TargetIdentCurrent decimal(38, 0) output, @TargetIdentityMin decimal(38, 0) output, @TargetIdentityMax decimal(38, 0) output, @HasUnsupportedTrigger bit output',
 							@SourceObjectID = @SourceObjectID, @TargetObjectID = @TargetObjectID,
-							@IdentityIncrement = @IdentityIncrement output,
-							@SourceLastValue = @SourceLastValue output,
-							@TargetLastValue = @TargetLastValue output,
+							@QuotedSource = @QuotedSource, @QuotedTarget = @QuotedTarget,
+							@SourceOwnerID = @SourceOwnerID output, @SourceOwnerName = @SourceOwnerName output, @TargetOwnerID = @TargetOwnerID output,
+							@HasTargetIdentity = @HasTargetIdentity output, @IdentityIncrement = @IdentityIncrement output,
+							@SourceLastValue = @SourceLastValue output, @SourceIdentCurrent = @SourceIdentCurrent output,
+							@TargetLastValue = @TargetLastValue output, @TargetIdentCurrent = @TargetIdentCurrent output,
+							@TargetIdentityMin = @TargetIdentityMin output, @TargetIdentityMax = @TargetIdentityMax output,
 							@HasUnsupportedTrigger = @HasUnsupportedTrigger output;
 
 	if @HasUnsupportedTrigger = 1
@@ -332,40 +464,86 @@ if @SourceLastValue is not null
 	update #SwapIndexMap
 		set TempRename = left(N'IX_SwapTmp_' + @UtcStamp + N'_' + cast(Ordinal as nvarchar(10)), 128);
 
-	if @SourceLastValue is not null
+	if @HasTargetIdentity = 1
 	begin
-		if @TargetLastValue is null
-			select	@ReseedValue = @SourceLastValue + @IdentityIncrement;
-		else if (@IdentityIncrement > 0 and @TargetLastValue < @SourceLastValue)
-			or (@IdentityIncrement < 0 and @TargetLastValue > @SourceLastValue)
-			select	@ReseedValue = @SourceLastValue;
+		if @SourceLastValue is not null
+			and @TargetLastValue is null
+			and (
+					(@IdentityIncrement > 0 and @SourceLastValue > @TargetIdentityMax - @IdentityIncrement)
+					or (@IdentityIncrement < 0 and @SourceLastValue < @TargetIdentityMin - @IdentityIncrement)
+				)
+			throw 50000, 'Cannot reseed an unpopulated replacement table because the source identity value is exhausted.', 1;
+
+		select	@ReseedValue = case
+									when @SourceLastValue is not null and @TargetLastValue is not null then
+										case
+											when (@IdentityIncrement > 0 and @TargetLastValue < @SourceLastValue)
+												or (@IdentityIncrement < 0 and @TargetLastValue > @SourceLastValue)
+											then @SourceLastValue
+										end
+									when @SourceLastValue is not null and @TargetLastValue is null then
+										case
+											when @TargetIdentCurrent is null
+												or (@IdentityIncrement > 0 and @TargetIdentCurrent < @SourceLastValue + @IdentityIncrement)
+												or (@IdentityIncrement < 0 and @TargetIdentCurrent > @SourceLastValue + @IdentityIncrement)
+											then @SourceLastValue + @IdentityIncrement
+										end
+									when @SourceLastValue is null and @TargetLastValue is null and @SourceIdentCurrent is not null and @TargetIdentCurrent is not null then
+										case
+											when (@IdentityIncrement > 0 and @TargetIdentCurrent < @SourceIdentCurrent)
+												or (@IdentityIncrement < 0 and @TargetIdentCurrent > @SourceIdentCurrent)
+											then @SourceIdentCurrent
+										end
+									when @SourceLastValue is null and @TargetLastValue is not null and @SourceIdentCurrent is not null then
+										case
+											when (@IdentityIncrement > 0 and @TargetLastValue <= @TargetIdentityMax - @IdentityIncrement and @TargetLastValue + @IdentityIncrement < @SourceIdentCurrent)
+												or (@IdentityIncrement < 0 and @TargetLastValue >= @TargetIdentityMin - @IdentityIncrement and @TargetLastValue + @IdentityIncrement > @SourceIdentCurrent)
+											then @SourceIdentCurrent - @IdentityIncrement
+										end
+								end;
 	end;
 
 	-- Build ordered swap plan.
-	-- 1. Lock source, target, and referencing child tables in deterministic order.
+	-- 1. Lock all involved tables (source, target, external inbound children, external outbound parents) in deterministic object_id order.
 	insert into #SwapScript (PartName, Definition)
-		values ('Lock', N'declare @LockDummy int; select top (0) @LockDummy = 1 from ' + @QuotedSource + N' with (tablockx, holdlock);'),
-			   ('Lock', N'declare @LockDummy int; select top (0) @LockDummy = 1 from ' + @QuotedTarget + N' with (tablockx, holdlock);');
-
-	insert into #SwapScript (PartName, Definition)
-		select	'Lock', N'declare @LockDummy int; select top (0) @LockDummy = 1 from ' + c.ChildTable + N' with (tablockx, holdlock);'
+		select	'Lock', N'declare @LockDummy int; select top (0) @LockDummy = 1 from ' + l.QuotedName + N' with (tablockx, holdlock);'
 		from (
-				select distinct ParentObjectID, quotename(ParentSchema) + N'.' + quotename(ParentTable) ChildTable
+				select	@SourceObjectID ObjectID, @QuotedSource QuotedName
+				union
+				select	@TargetObjectID ObjectID, @QuotedTarget QuotedName
+				union
+				select	ParentObjectID ObjectID, quotename(ParentSchema) + N'.' + quotename(ParentTable) QuotedName
 				from #SwapFKs
 				where Kind = 'Inbound'
-			) c
-		order by c.ParentObjectID;
+				union
+				select	RefObjectID ObjectID, quotename(RefSchema) + N'.' + quotename(RefTable) QuotedName
+				from #SwapFKs
+				where Kind = 'Outbound'
+				union
+				select	RefObjectID ObjectID, quotename(RefSchema) + N'.' + quotename(RefTable) QuotedName
+				from #SwapTargetConstraints
+				where ConstraintType = 'F'
+					and RefObjectID is not null
+			) l
+		order by l.ObjectID;
 
 	-- 2. Rename source table A -> backup table A_tmp1.
 	insert into #SwapScript (PartName, Definition)
 		values ('Rename Source', N'exec sys.sp_rename @objname = N''' + replace(@QuotedSource, N'''', N'''''') + N''', @newname = N''' + replace(@BackupTableName, N'''', N'''''') + N''', @objtype = N''OBJECT'';');
 
-	-- 3. Remove all FKs from/to A_tmp1.
+	-- 3. Remove all FKs from/to A_tmp1 and drop any outbound FKs on replacement before backup drop.
 	insert into #SwapScript (PartName, Definition)
 		select	'Drop Old FK',
 				N'alter table ' + iif(Kind in ('Outbound', 'Self'), @QuotedBackup, quotename(ParentSchema) + N'.' + quotename(ParentTable))
 				+ N' drop constraint ' + quotename(OrigName) + N';'
 		from #SwapFKs
+		order by Ordinal;
+
+	insert into #SwapScript (PartName, Definition)
+		select	'Drop Target FK',
+				N'alter table ' + @QuotedTarget + N' drop constraint ' + quotename(ConstraintName) + N';'
+		from #SwapTargetConstraints
+		where ConstraintType = 'F'
 		order by Ordinal;
 
 	-- 4. Drop backup table (if requested) or free its schema-scoped constraint and trigger names.
@@ -390,26 +568,30 @@ if @SourceLastValue is not null
 			order by Ordinal;
 	end;
 
-	-- Drop any existing defaults on replacement before schema transfer/rename so source defaults can be recreated cleanly.
+	-- 5. Drop replacement defaults and CHECKs so source constraints can be recreated cleanly.
 	insert into #SwapScript (PartName, Definition)
 		select	'Drop Target Default',
-				N'alter table ' + @QuotedTarget + N' drop constraint ' + quotename(DefaultName) + N';'
-		from #SwapTargetDefaults
+				N'alter table ' + @QuotedTarget + N' drop constraint ' + quotename(ConstraintName) + N';'
+		from #SwapTargetConstraints
+		where ConstraintType = 'D'
 		order by Ordinal;
 
-	-- 5. Transfer target schema if needed, then rename A_tmp -> A.
-	if @TgtSchemaID <> @SrcSchemaID
-		insert into #SwapScript (PartName, Definition)
-			values ('Transfer Target Schema', N'alter schema ' + quotename(@SrcSchema) + N' transfer ' + @QuotedTarget + N';');
-
 	insert into #SwapScript (PartName, Definition)
-		values ('Rename Target', N'exec sys.sp_rename @objname = N''' + replace(@QuotedTargetInSrcSchema, N'''', N'''''') + N''', @newname = N''' + replace(@SrcTable, N'''', N'''''') + N''', @objtype = N''OBJECT'';');
+		select	'Drop Target Check',
+				N'alter table ' + @QuotedTarget + N' drop constraint ' + quotename(ConstraintName) + N';'
+		from #SwapTargetConstraints
+		where ConstraintType = 'C'
+		order by Ordinal;
 
-	-- 6. Rename matched PK/UQ/indexes on new A to old A's exact names (two-phase prevents collisions).
+	-- 6. Rename replacement table A_tmp -> A.
+	insert into #SwapScript (PartName, Definition)
+		values ('Rename Target', N'exec sys.sp_rename @objname = N''' + replace(@QuotedTarget, N'''', N'''''') + N''', @newname = N''' + replace(@SourceTable, N'''', N'''''') + N''', @objtype = N''OBJECT'';');
+
+	-- 7. Two-phase rename of all matched PK/UQ/indexes on new A to old A's exact names.
 	insert into #SwapScript (PartName, Definition)
 		select	'Rename Index Phase 1',
 				N'exec sys.sp_rename @objname = N'''
-				+ replace(iif(IsConstraint = 1, quotename(@SrcSchema) + N'.' + quotename(TargetIndexName), @QuotedSource + N'.' + quotename(TargetIndexName)), N'''', N'''''')
+				+ replace(iif(IsConstraint = 1, quotename(@SourceSchema) + N'.' + quotename(TargetIndexName), @QuotedSource + N'.' + quotename(TargetIndexName)), N'''', N'''''')
 				+ N''', @newname = N''' + replace(TempRename, N'''', N'''''')
 				+ N''', @objtype = N''' + iif(IsConstraint = 1, N'OBJECT', N'INDEX') + N''';'
 		from #SwapIndexMap
@@ -419,14 +601,14 @@ if @SourceLastValue is not null
 	insert into #SwapScript (PartName, Definition)
 		select	'Rename Index Phase 2',
 				N'exec sys.sp_rename @objname = N'''
-				+ replace(iif(IsConstraint = 1, quotename(@SrcSchema) + N'.' + quotename(TempRename), @QuotedSource + N'.' + quotename(TempRename)), N'''', N'''''')
+				+ replace(iif(IsConstraint = 1, quotename(@SourceSchema) + N'.' + quotename(TempRename), @QuotedSource + N'.' + quotename(TempRename)), N'''', N'''''')
 				+ N''', @newname = N''' + replace(SourceIndexName, N'''', N'''''')
 				+ N''', @objtype = N''' + iif(IsConstraint = 1, N'OBJECT', N'INDEX') + N''';'
 		from #SwapIndexMap
 		where TargetIndexName collate Latin1_General_100_BIN2 <> SourceIndexName collate Latin1_General_100_BIN2
 		order by Ordinal;
 
-	-- 7. Recreate all source default constraints with their original names and expressions.
+	-- 8. Recreate all source default constraints with their original names and expressions.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add Default',
 				N'alter table ' + @QuotedSource + N' add constraint ' + quotename(SourceDefaultName)
@@ -434,7 +616,7 @@ if @SourceLastValue is not null
 		from #SwapDefaults
 		order by Ordinal;
 
-	-- 8. Add CHECK constraints back to new A.
+	-- 9. Recreate CHECK constraints and disabled states.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add Check',
 				N'alter table ' + @QuotedSource + N' '
@@ -451,7 +633,7 @@ if @SourceLastValue is not null
 		where IsDisabled = 1
 		order by Ordinal;
 
-	-- 9. Add all FKs (outbound, self, inbound) back referencing new A.
+	-- 10. Recreate all FKs (outbound, self, inbound) referencing new A.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add FK',
 				N'alter table ' + iif(Kind in ('Outbound', 'Self'), @QuotedSource, quotename(ParentSchema) + N'.' + quotename(ParentTable))
@@ -474,12 +656,77 @@ if @SourceLastValue is not null
 		where IsDisabled = 1
 		order by Ordinal;
 
-	-- 10. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, disabled state, and order.
+	-- 11. Revoke staging-only permissions on replacement, restore explicit table ownership, and reapply source permissions before recreating triggers.
+	insert into #SwapScript (PartName, Definition)
+		select	'Revoke Target Permission',
+				N'revoke ' + lower(PermissionName)
+				+ N' on object::' + @QuotedSource
+				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
+				+ N' from ' + quotename(GranteeName) + N' cascade'
+				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
+				+ N';'
+		from #SwapPermissions
+		where Side = 'T'
+		order by GrantDepth desc, MinorID desc, Ordinal;
+
+	if isnull(@SourceOwnerID, -1) <> isnull(@TargetOwnerID, -1)
+		insert into #SwapScript (PartName, Definition)
+			values (
+						'Table Ownership',
+						N'alter authorization on object::' + @QuotedSource
+						+ case
+							when @SourceOwnerID is not null then N' to ' + quotename(@SourceOwnerName)
+							else N' to schema owner'
+						end + N';'
+					);
+
+	insert into #SwapScript (PartName, Definition)
+		select	'Permission',
+				case StateDesc
+					when 'DENY' then N'deny '
+					when 'REVOKE' then N'revoke '
+					else N'grant '
+				end
+				+ lower(PermissionName)
+				+ N' on object::' + @QuotedSource
+				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
+				+ iif(StateDesc = 'REVOKE', N' from ', N' to ') + quotename(GranteeName)
+				+ case StateDesc
+					when 'GRANT_WITH_GRANT_OPTION' then N' with grant option'
+					when 'REVOKE' then N' cascade'
+					else N''
+				end
+				+ iif(IsOwnerGrant = 0 and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
+				+ N';'
+		from #SwapPermissions
+		where Side = 'S'
+		order by GrantDepth, MinorID, Ordinal;
+
+	-- 12. Recreate DML triggers with original ANSI_NULLS / QUOTED_IDENTIFIER, target binding, EXECUTE AS principal, disabled state, and order.
 	insert into #SwapScript (PartName, Definition)
 		select	'Add Trigger',
 				N'exec sys.sp_executesql N''set ansi_nulls ' + iif(UsesAnsiNulls = 1, N'on', N'off')
 				+ N'; set quoted_identifier ' + iif(UsesQuotedIdentifier = 1, N'on', N'off')
-				+ N'; exec(@Def);'', N''@Def nvarchar(max)'', @Def = N''' + replace(Definition, N'''', N'''''') + N''';'
+				+ N'; exec(@Def); if not exists (select 1 from sys.triggers where parent_id = object_id(@Src) and name = @TrgName and object_schema_name(object_id) = @TrgSchema) throw 50000, ''''Recreated trigger did not bind to the swapped table; ensure trigger and table names are schema-qualified and not renamed via sp_rename.'''', 1;'
+				+ case
+					when ExecAsPrincipalID > 0 and ExecAsUser is not null then
+						N' if isnull((select execute_as_principal_id from sys.sql_modules where object_id = object_id(@TrgFull)), -999) <> @ExecAsID begin exec(N''''drop trigger '''' + @TrgFull + N'''';''''); execute as user = @ExecAsUser; exec(@Def); revert; if not exists (select 1 from sys.triggers where parent_id = object_id(@Src) and name = @TrgName and object_schema_name(object_id) = @TrgSchema) or isnull((select execute_as_principal_id from sys.sql_modules where object_id = object_id(@TrgFull)), -999) <> @ExecAsID throw 50000, ''''Failed to preserve EXECUTE AS principal on recreated trigger.'''', 1; end;'
+					else N''
+				end
+				+ N''', N''@Def nvarchar(max), @Src nvarchar(520), @TrgSchema sysname, @TrgName sysname'
+				+ iif(ExecAsPrincipalID > 0 and ExecAsUser is not null, N', @TrgFull nvarchar(520), @ExecAsID int, @ExecAsUser sysname', N'')
+				+ N''', @Def = N''' + replace(Definition, N'''', N'''''')
+				+ N''', @Src = N''' + replace(@QuotedSource, N'''', N'''''')
+				+ N''', @TrgSchema = N''' + replace(TriggerSchema, N'''', N'''''')
+				+ N''', @TrgName = N''' + replace(TriggerName, N'''', N'''''')
+				+ case
+					when ExecAsPrincipalID > 0 and ExecAsUser is not null then
+						N''', @TrgFull = N''' + replace(quotename(TriggerSchema) + N'.' + quotename(TriggerName), N'''', N'''''')
+						+ N''', @ExecAsID = ' + cast(ExecAsPrincipalID as nvarchar(20))
+						+ N', @ExecAsUser = N''' + replace(ExecAsUser, N'''', N'''''')
+					else N''
+				end
+				+ N''';'
 		from #SwapTriggers
 		order by Ordinal;
 
@@ -506,27 +753,7 @@ if @SourceLastValue is not null
 		where o.IsSet = 1
 		order by t.Ordinal;
 
-	-- 11. Reapply table and column permissions.
-	insert into #SwapScript (PartName, Definition)
-		select	'Permission',
-				case StateDesc
-					when 'DENY' then N'deny '
-					when 'REVOKE' then N'revoke '
-					else N'grant '
-				end
-				+ lower(PermissionName)
-				+ N' on object::' + @QuotedSource
-				+ isnull(N' (' + quotename(ColumnName) + N')', N'')
-				+ iif(StateDesc = 'REVOKE', N' from ', N' to ') + quotename(GranteeName)
-				+ case StateDesc
-					when 'GRANT_WITH_GRANT_OPTION' then N' with grant option'
-					when 'REVOKE' then N' cascade'
-					else N''
-				end + N';'
-		from #SwapPermissions
-		order by Ordinal;
-
-	-- 12. Maintain identity seed continuity (handles deleted tail rows and emptied tables).
+	-- 13. Maintain identity seed continuity (handles deleted tail rows, emptied tables, and explicitly reseeded tables).
 	if @ReseedValue is not null
 		insert into #SwapScript (PartName, Definition)
 			values ('Identity Reseed', N'dbcc checkident(N''' + replace(@QuotedSource, N'''', N'''''') + N''', reseed, ' + cast(@ReseedValue as nvarchar(40)) + N') with no_infomsgs;');

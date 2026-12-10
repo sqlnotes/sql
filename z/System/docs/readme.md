@@ -27,7 +27,7 @@ Choose the module for the work you want to do. The numbered folders also determi
 | [020-Monitoring](../020-Monitoring/docs/readme.md) | Sessions, diagnostic trace presets, resource/space views and System Health |
 | [020-Sync](../020-Sync/docs/readme.md) | Configured initial and incremental data transfers, filters, publications and progress |
 | [020-TaskQueue](../020-TaskQueue/docs/readme.md) | Generic task batches, execution levels, workers and recovery |
-| [030-Swap](../030-Swap/docs/readme.md) | Atomic table swap preserving constraints, indexes, triggers, and permissions |
+| [030-Swap](../030-Swap/docs/readme.md) | Atomic single- and multi-table swaps preserving constraints, indexes, triggers, identity continuity and permissions |
 
 ## Compatibility and permissions
 

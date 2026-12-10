@@ -6,7 +6,7 @@ parallel. It also provides shared SQL helpers for text, dates, metadata and
 coordination. Install it in a database and call its objects through schema `z`.
 
 Start with the [System developer guide](z/System/docs/readme.md). It links to
-shared utilities, object references, and the nine feature subsystems:
+shared utilities, object references, and the ten feature subsystems:
 
 - [Partition](z/System/010-Partition/docs/readme.md): boundaries and retention.
 - [Monitoring](z/System/020-Monitoring/docs/readme.md): sessions, diagnostic trace presets and resource information.
@@ -17,6 +17,7 @@ shared utilities, object references, and the nine feature subsystems:
 - [TaskQueue](z/System/020-TaskQueue/docs/readme.md): task batches, workers and recovery.
 - [Sync](z/System/020-Sync/docs/readme.md): initial and incremental data transfers, filters, publications and progress.
 - [AsyncChannel](z/System/020-AsyncChannel/docs/readme.md): asynchronous data delivery and processing.
+- [Swap](z/System/030-Swap/docs/readme.md): atomic single- and multi-table swaps preserving constraints, indexes, triggers, identity continuity and permissions.
 
 Use PowerShell 7 and SQL Server 2019 or later. Installation and repeat deployment create or reconcile the hourly maintenance job and clean up eligible orphan schedules in msdb. Use `-ShowPlan` to preview files before connecting. [Install and update](z/docs/deploy.md)
 
