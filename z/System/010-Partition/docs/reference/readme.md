@@ -12,6 +12,7 @@ Use the boundary helpers to add partitions for a date range, or the retention he
 | z.usp_CreatePartitionForDateRange | [Boundary creation](boundaries.md) |
 | z.fn_BuildQueryForcePartitionRetentionPolicy | [Retention](retention.md) |
 | z.usp_ForcePartitionRetentionPolicy | [Retention](retention.md) |
+| z.usp_RenamePartition | [Partition rename](rename.md) |
 
 The retention function's source filename omits Partition (`z.fn_BuildQueryForceRetentionPolicy.sql`); the callable SQL name includes it as shown above.
 
@@ -19,7 +20,9 @@ The retention function's source filename omits Partition (`z.fn_BuildQueryForceR
 
 Builders return SQL and require catalog visibility; they do not execute generated statements. Grant function access appropriate to a TVF and visibility of the source/storage objects. Execution needs partition-function/scheme DDL permissions, source/target table permissions and schema-copy permissions.
 
-With `@ShowPlan = 0`, both procedures reject caller transactions and implicit_transactions on, and acquire a per-function session application lock. With `@ShowPlan = 1`, both allow caller transaction modes and acquire no maintenance application lock. Automatic maintenance uses one transaction per recovery or expired boundary; independent functions continue after a failure. Preview executes no generated SQL. Manual DDL can still invalidate a plan. Review all generated statements before applying maintenance to a shared function.
+With `@ShowPlan = 0`, the boundary and retention procedures reject caller transactions and implicit_transactions on, and acquire a per-function session application lock. With `@ShowPlan = 1`, they allow caller transaction modes and acquire no maintenance application lock. Automatic maintenance uses one transaction per recovery or expired boundary; independent functions continue after a failure. Preview executes no generated SQL. Manual DDL can still invalidate a plan. Review all generated statements before applying maintenance to a shared function.
+
+`z.usp_RenamePartition` follows a separate standalone transaction contract: with `@ShowPlan = 0`, it requires an active caller-initiated transaction (`@@trancount > 0`), uses an internal savepoint, and acquires an exclusive transaction-scoped application lock (`z.usp_RenamePartition`) in `@DatabaseName`. See [Partition rename](rename.md).
 
 ## Generated objects
 
