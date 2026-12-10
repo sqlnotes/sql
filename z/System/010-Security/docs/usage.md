@@ -33,3 +33,29 @@ exec z.usp_CopyObjectPermission
 	@TargetObject = N'dbo.Orders_tmp',
 	@ReplaceExisting = 1;
 ```
+
+## Copy user permissions
+
+Use `z.usp_CopyUserPermission` to assign database permissions and role memberships from one user or user-defined role to another within `@DatabaseName` (defaulting to the current database), or preview a standalone script with `@ShowPlan = 1` to copy and run in another database:
+
+```sql
+-- Additive merge in another database (keeps target's existing permissions/roles, DENY wins on conflict)
+exec z.usp_CopyUserPermission
+	@SourceUser = N'AppReader',
+	@TargetUser = N'NewAnalyst',
+	@DatabaseName = N'ReportingDB';
+
+-- Exact replace (drops target-only roles and revokes target-only permissions, preserving GRANT CONNECT)
+exec z.usp_CopyUserPermission
+	@SourceUser = N'AppReader',
+	@TargetUser = N'ExistingAnalyst',
+	@ReplaceExisting = 1,
+	@DatabaseName = N'ReportingDB';
+
+-- Generate a standalone script for another database (target user does not need to exist in ReportingDB)
+exec z.usp_CopyUserPermission
+	@SourceUser = N'AppReader',
+	@TargetUser = N'OtherDbUser',
+	@ShowPlan = 1,
+	@DatabaseName = N'ReportingDB';
+```

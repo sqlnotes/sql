@@ -2,7 +2,7 @@
 
 [System documentation](../../docs/readme.md)
 
-Prepare scripts to recreate logins or copy a principal's permissions, copy object permissions and ownership between database objects, and repair database users whose login mappings no longer match. The scripting functions return SQL for review; the permission-copy, mapping, and ownership procedures apply changes directly (with `@ShowPlan = 1` preview on `z.usp_CopyObjectPermission`).
+Prepare scripts to recreate logins or copy a principal's permissions, copy object or user permissions within a database, and repair database users whose login mappings no longer match. The scripting functions return SQL for review; the permission-copy, mapping, and ownership procedures apply changes directly (with `@ShowPlan = 1` preview on `z.usp_CopyObjectPermission` and `z.usp_CopyUserPermission`).
 
 Security works with SQL Server's server logins, database users, roles and permission catalogs. Use it for selected security-administration tasks rather than as a complete security-migration tool.
 
@@ -23,4 +23,4 @@ Server/database security catalogs provide input; native create login, grant/deny
 
 ## Version constraint
 
-z.fn_BuildQueryCopyUserPermission references sys.external_languages and its external_language_id/language columns, available from the minimum supported SQL Server version, 2019 (15.x).
+`z.fn_BuildQueryCopyUserPermission` and `z.usp_CopyUserPermission` reference `sys.external_languages` (`external_language_id`, `language`), available from the minimum supported SQL Server version, 2019 (15.x).
