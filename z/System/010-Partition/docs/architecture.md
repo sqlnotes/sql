@@ -24,7 +24,7 @@ Each expiration operation handles every affected table in one transaction. `Arch
 
 ## Execution and concurrency
 
-The maintenance executor serializes by partition function with a session application lock shared with the standalone boundary executor. Execution rejects caller transactions and implicit transactions. It regenerates metadata after each committed operation, isolates failures between functions and raises a combined error when any function fails.
+The maintenance executor serializes by partition function with a session application lock shared with the standalone boundary executor. Execution rejects caller transactions and implicit transactions, and partition addition and swap-out operations run with `DEADLOCK_PRIORITY HIGH`. It regenerates metadata after each committed operation, isolates failures between functions and raises a combined error when any function fails.
 
 `@ShowPlan = 1` inspects metadata and returns ordered SQL without executing copies or DDL. Preview is a snapshot; execution generates a fresh plan under its lock. Manual DDL outside these procedures still needs coordination. No blocker-killing service is started.
 

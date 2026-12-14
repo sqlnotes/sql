@@ -50,6 +50,7 @@ begin
 		throw 50000, N'ShowPlan must be specified.', 1;
 	if @@trancount > 0 or (@@options & 2) = 2
 		throw 50000, N'Partition maintenance requires no caller transaction and implicit_transactions off.', 1;
+	set deadlock_priority high;
 	declare @SQL nvarchar(max), @FunctionName sysname, @Resource nvarchar(255), @LockResult int, @LockHeld bit = 0;
 	select	@FunctionName = f.name
 	from sys.partition_functions f

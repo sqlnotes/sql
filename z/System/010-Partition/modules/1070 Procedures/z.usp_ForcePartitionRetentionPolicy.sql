@@ -22,6 +22,7 @@ begin
 			throw 50000, N'Partition maintenance cannot execute in a caller-owned or implicit transaction.', 1;
 		if @ShowPlan is null
 			throw 50000, N'ShowPlan must be specified.', 1;
+		set deadlock_priority high;
 	end
 	declare	@ImplicitTransactions bit = iif(@@options & 2 = 2, 1, 0), @XactAbort bit = iif(@@options & 16384 = 16384, 1, 0),
 			@FunctionName nvarchar(128), @ActualName nvarchar(128), @Period varchar(20), @Interval int,

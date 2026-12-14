@@ -39,6 +39,7 @@ begin
 	declare @BeginAction nvarchar(max) = N'set xact_abort on;
 if @@trancount > 0 or @@options & 2 = 2
 	throw 50000, N''Partition maintenance requires no caller or implicit transaction.'', 1;
+set deadlock_priority high;
 declare @SwitchTable int, @LiveName nvarchar(517), @Disable nvarchar(max), @Restore nvarchar(max);
 declare @Revalidate table(ObjectID int primary key);
 while 1 = 1
