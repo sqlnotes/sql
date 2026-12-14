@@ -11,8 +11,8 @@ Built-in filters seeded by `FilterID`:
 | FilterID | Name | Behavior |
 |---|---|---|
 | 1 | `RowVersion` | Captures `min_active_rowversion()` (capped at `0x7FFFFFFFFFFFFFFF` when `0x8000000000000000`, otherwise decremented by 1) into `@Param4` and carries the previous `@Param4` into `@Param3` after initialization. |
-| 2 | `ChangeTracking` | Reads `change_tracking_current_version()` and `change_tracking_min_valid_version(object_id(@Param1))` to advance `@Param3` and `@Param4`. |
-| 3 | `ChangeDataCapture` | Resolves capture instance `SchemaZSync_<schema>_<table>` in `cdc.change_tables` (throws error `50000` if missing) and computes LSN bounds in `@Param3` and `@Param4`. |
+| 2 | `ChangeTracking` | Reads `change_tracking_current_version()` and `change_tracking_min_valid_version(object_id(@Param1))` to advance `@Param3` and `@Param4`. If the saved watermark falls below `change_tracking_min_valid_version` (for example after retention expiry or source table truncation), clamps `@Param3` up to the minimum valid version without raising an error; monitoring retention and deciding when to re-initialize is the caller's responsibility. |
+| 3 | `ChangeDataCapture` | Resolves capture instance `SchemaZSync_<schema>_<table>` in `cdc.change_tables` (throws error `50000` if missing) and computes LSN bounds in `@Param3` and `@Param4`. If `cdc.change_tables.start_lsn` advances past the incremented saved watermark, clamps `@Param3` up to `start_lsn` without raising an error; monitoring CDC retention is the caller's responsibility. |
 | 4 | `Snapshot` | Forces `@IsInitializationCompleted = 0` on every run so full initialization repeats. |
 | 5 | `Identity` | Reads the current maximum `$identity` value on `@Param1` and advances `@Param3` and `@Param4`. |
 | 6 | `IdentityBack1000Rows` | Reads the current maximum `$identity` on `@Param1` and rewinds `@Param3` by 1000 rows behind the saved `@Param4`. |

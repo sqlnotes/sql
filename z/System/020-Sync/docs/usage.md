@@ -49,7 +49,9 @@ order by SyncHistoryID desc;
 
 **Notes**:
 - `z.usp_SyncOne` automatically enables Change Tracking on the source database and table if it is not yet enabled.
-- Generated target DDL is additive and idempotent—it never drops the target table. Always ensure source and target resolve to different physical tables (either separate databases or a distinct `@TargetTableName`).
+- **Fresh initialization and retries**: Generated target DDL is additive and never drops or truncates the target table. Always ensure source and target resolve to different physical tables (separate databases or a distinct `@TargetTableName`), and clear the target table (`TRUNCATE TABLE`, or `DELETE` if foreign keys prevent truncate) before starting or retrying a fresh non-chunked initialization so pre-existing rows or rows deleted at the source after an interrupted attempt cannot linger.
+- **Trailing delta and optional interleaving (`InitDeltaIntervalInSecond`)**: Non-`Snapshot` initializations automatically finish with a trailing delta pass (`InitDeltaIntervalInSecond = 0` by default). For multi-day initial loads where CT/CDC retention is tight, opt in with `InitDeltaIntervalInSecond > 0`—see [Architecture and limitations](architecture.md#copy-pipeline-and-lifecycle-hooks-zuspsynccopy) for retry behavior, retention clamping, and materialized-query/`snapshot` caveats.
+- **Cancellation cleanup**: If a run is cancelled by client attention on an open connection, call `z.usp_SyncCleanup` on that same connection (or close/reset the connection) to release the session lock and mark progress `Failed`.
 
 ## Pattern 2: Generated RowVersion, CDC, and Snapshot syncs
 

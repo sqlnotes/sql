@@ -18,7 +18,7 @@ Choose an object below to configure connections, publications, configs, lifecycl
 | [z.SyncConnection](z.SyncConnection.md) | Reusable local, same-instance, and future remote connection endpoints |
 | [z.SyncPublication](z.SyncPublication.md) | Groups configs sharing source/target endpoints, concurrency limits, interval, and source isolation level |
 | [z.SyncFilter](z.SyncFilter.md) | Stored watermark and initialization filter scripts (`1`–`10` seeded by default) |
-| [z.SyncConfig](z.SyncConfig.md) | Per-table or custom ETL config definitions, scripts, filter parameters, target object, and batch size |
+| [z.SyncConfig](z.SyncConfig.md) | Per-table or custom ETL config definitions, scripts, filter parameters, target object, batch size, and interleaved delta interval |
 | [z.SyncConfigEvent](z.SyncConfigEvent.md) | Optional lifecycle hook scripts across `Controller`, `Source`, and `Target` sides |
 | [z.SyncSubscriptionInitializationScript](z.SyncSubscriptionInitializationScript.md) | Ordered additive target DDL scripts retained for idempotent deployment and schema evolution |
 | [z.SyncProgress](z.SyncProgress.md) | Current run status, saved watermarks (`Param3`–`Param6`), initialization flag, and error tracking |
@@ -40,10 +40,11 @@ Choose an object below to configure connections, publications, configs, lifecycl
 | --- | --- |
 | [z.usp_CreateSyncPublisher](z.usp_CreateSyncPublisher.md) | Creates or retrieves a `z.SyncPublication` row |
 | [z.usp_CreateSyncConfig](z.usp_CreateSyncConfig.md) | Upserts `z.SyncConfig`, reconciles up to 12 `z.SyncConfigEvent` scripts, and optionally clears progress |
-| [z.usp_SyncOne](z.usp_SyncOne.md) | Runs a same-instance Sync config end-to-end with semaphore locking, filter evaluation, target deploy, copy, and progress logging |
-| [z.usp_SyncEvaluateFilter](z.usp_SyncEvaluateFilter.md) | Runs a config's `z.SyncFilter.Script` on the same-instance source database and outputs updated parameters |
-| [z.usp_SyncCopy](z.usp_SyncCopy.md) | Runs lifecycle hooks, sets `SESSION_CONTEXT`, validates source columns, and copies data in batches or a single batch |
-| [z.usp_UpdateSyncProgress](z.usp_UpdateSyncProgress.md) | Upserts `z.SyncProgress` for run start, batch counters, completion watermarks, and errors |
+| [z.usp_SyncOne](z.usp_SyncOne.md) | Runs a same-instance Sync config end-to-end with semaphore locking, filter evaluation, target deploy, copy (with optional interleaved deltas during initialization), and progress logging |
+| [z.usp_SyncCleanup](z.usp_SyncCleanup.md) | Cleans up leftover session semaphore locks, `SESSION_CONTEXT`, and `@@spid`-owned `Running` progress on an open connection after client cancellation |
+| [z.usp_SyncEvaluateFilter](z.usp_SyncEvaluateFilter.md) | Runs a config's `z.SyncFilter.Script` on the same-instance source database and outputs updated parameters (supports `@EvaluateAsDelta = 1`) |
+| [z.usp_SyncCopy](z.usp_SyncCopy.md) | Runs lifecycle hooks, sets `SESSION_CONTEXT`, validates source columns, and copies data in batches (with optional periodic interleaved deltas during initialization) or a single batch |
+| [z.usp_UpdateSyncProgress](z.usp_UpdateSyncProgress.md) | Upserts `z.SyncProgress` for run start, batch counters, mid-run parameter checkpoints, completion watermarks, and errors |
 
 ## Schema, script generation, and target deployment procedures
 

@@ -24,6 +24,7 @@ Because `z.SyncProgress` is joined with `LEFT JOIN`, configs that have never run
 | SourceConnectionName | Source `z.SyncConnection.Name` |
 | TargetConnectionName | Target `z.SyncConnection.Name` |
 | BatchSize | `z.SyncConfig.BatchSize` |
+| InitDeltaIntervalInSecond | `z.SyncConfig.InitDeltaIntervalInSecond` |
 | SyncIntervalInSecond | `z.SyncPublication.SyncIntervalInSecond` |
 | IsActive | Effective activity bit: `c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive` |
 | Status | Derived: `'NotStarted'` (`p.ConfigID is null`), `'Running'` (`p.EndDate is null`), `'Failed'` (`p.CurrentError is not null`), else `'Succeeded'` |

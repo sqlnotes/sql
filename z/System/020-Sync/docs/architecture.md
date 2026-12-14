@@ -77,6 +77,7 @@ erDiagram
         sql_variant Param2
         nvarchar TargetObject
         int BatchSize
+        int InitDeltaIntervalInSecond
         bit IsActive
     }
     z_SyncConfigEvent {
@@ -156,13 +157,32 @@ sequenceDiagram
         O->>O: Auto-enable CT or CDC on source when needed
         O->>F: Run z.SyncFilter.Script on Source DB
         F-->>O: Updated @Param1-@Param6 and @IsInitializationCompleted
-        opt @IsInitializationCompleted = 0
+        alt Incomplete init with saved Param4 and interleave eligible
             O->>D: Execute stored target DDL in ScriptOrder
+            O->>X: Restart init cursor (keeping saved Param3-Param6) with periodic deltas
+        else Standard init or incremental run
+            opt @IsInitializationCompleted = 0
+                O->>D: Execute stored target DDL in ScriptOrder
+                opt Interleave eligible and @Param4 is not null
+                    O->>P: Checkpoint initial @Param3-@Param6 (@SaveParameters = 1)
+                end
+            end
+            O->>X: Copy batches with lifecycle hooks, SESSION_CONTEXT, and optional interleaved deltas
         end
-        O->>X: Copy batches with lifecycle hooks and SESSION_CONTEXT
         X-->>O: Final @Param1-@Param6 and @IsInitializationCompleted
         O->>P: Save watermarks, EndDate, and IsInitializationCompleted
         P->>H: Insert z.SyncHistory row if succeeded and TotalRows > 0
+        opt Completed initialization (non-Snapshot, FilteredScript present)
+            O->>P: Record trailing delta StartDate
+            O->>F: Evaluate filter as delta from saved checkpoint
+            alt Filter evaluates in delta mode
+                O->>X: Copy FilteredScript batches with lifecycle hooks
+                O->>P: Save delta watermarks and EndDate
+                P->>H: Insert 2nd z.SyncHistory row if trailing delta delivered rows
+            else Filter skips delta
+                O->>P: Close run with EndDate (preserving init watermarks)
+            end
+        end
         O->>S: Release Session semaphore (best-effort)
         O-->>C: Return
     end
@@ -198,6 +218,13 @@ Key mechanics inside `z.usp_SyncCopy`:
 - **Batching**: `BatchSize > 0` (default `1500`) uses a `FAST_FORWARD | PARAMETERIZED_STMT | AUTO_CLOSE` read-only API cursor and checks `@FetchStatus` bit `16` so `IGNORE_DUP_KEY = ON` targets cannot cause premature exit. `BatchSize <= 0` executes the source script directly in a single batch.
 - **PreBatch and PostBatch semantics**: In cursor mode, `PreBatch` runs before each fetch, including the final zero-row fetch; `PostBatch` runs only when the batch inserts one or more rows (`@@rowcount > 0`).
 - **Initialization handoff**: When `Controller` `PostExecution` is `NULL` and `@IsInitializationCompleted = 0`, `z.usp_SyncCopy` automatically sets `@IsInitializationCompleted = 1` on completion. When `Controller` `PostExecution` is configured, that script owns `@IsInitializationCompleted`—allowing chunked, multi-run historical loads.
+- **Initialization and trailing delta (`InitDeltaIntervalInSecond`)**:
+  - **Default (`0`, serialized)**: After a non-`Snapshot` initialization finishes, `z.usp_SyncOne` persists `IsInitializationCompleted = 1` (writing `z.SyncHistory` if rows were copied) and immediately runs a trailing delta pass (`FilteredScript`, writing a second `z.SyncHistory` row if changes occurred during initialization).
+  - **Opt-in (`> 0`, interleaved)**: When `InitDeltaIntervalInSecond > 0` (with non-null `InitializationScript`, `BatchSize > 0`, and non-`Snapshot` filter), `z.usp_SyncOne` checkpoints the initial `Param4` before copying and `z.usp_SyncCopy` pauses *between* initialization batches while the cursor remains open (not after EOF) whenever the interval elapses to run a nested delta pass (`@EvaluateAsDelta = 1`, `@RunExecutionEvents = 0`), checkpoint `Param3`–`Param6` while `Status` stays `Running`, and propagate delta outputs (including explicit `NULL`s) back to the outer state. On retry after an interrupted interleaved init (`IsInitializationCompleted = 0` with saved `Param4`), `z.usp_SyncOne` still evaluates the filter for `@Param1`/`@Param2` while preserving the saved `Param3`–`Param6` checkpoint.
+  - **Caveats**:
+    - Because target DDL is additive (never drops or truncates), clear the target table (`TRUNCATE TABLE`, or `DELETE` when foreign keys prevent truncate) before starting or retrying a fresh non-chunked initialization so rows deleted at the source after a partial prior attempt cannot remain orphaned.
+    - Enable `InitDeltaIntervalInSecond > 0` only when the workload is append-only/non-conflicting or `InitializationScript` uses a live, non-materializing scan—materialized queries (`DISTINCT`, `GROUP BY`, unindexed `ORDER BY`, spools) or `snapshot` isolation can replay stale rows after an interleaved delta advances the watermark.
+    - Built-in `ChangeTracking` and `ChangeDataCapture` filters clamp expired watermarks without raising an error; monitoring retention and deciding when to re-initialize remain the caller's responsibility.
 - **Trigger context**: `z.usp_SyncCopy` sets `SESSION_CONTEXT(N'z.Sync.IsInitializationCompleted')` (`0` = init, `1` = delta) for the copy, refreshes it after `PreBatch` scripts if configured, and restores any previous value in `catch` and on normal exit. Phase 2 external clients can set the same key on their target connection.
 
 ## Choosing an ETL and delivery strategy
@@ -245,7 +272,7 @@ stateDiagram-v2
 ```
 
 - **`z.v_SyncProgress`** computes `Status` (`NotStarted`, `Running`, `Failed`, `Succeeded`), bitwise effective `IsActive` (`config & publication & source & target`), and millisecond throughput metrics. Updating `IsActive` through `z.v_SyncProgress` updates `z.SyncConfig.IsActive`; deleting removes only the `z.SyncProgress` row (triggering a fresh initialization on the next run).
-- **Failure recovery**: Failed runs leave saved watermarks (`Param3`–`Param6`) untouched and increment `ErrorCount`. The next successful run clears `CurrentError`, `FirstErrorDate`, `CurrentErrorDate`, and `ErrorCount` while retaining `LastError` for troubleshooting.
+- **Failure recovery**: Failed runs leave saved watermarks (`Param3`–`Param6`) and `IsInitializationCompleted` untouched and increment `ErrorCount`. If a trailing delta fails after initialization completes, `IsInitializationCompleted = 1` remains committed so the next execution runs delta-only. The next successful run clears `CurrentError`, `FirstErrorDate`, `CurrentErrorDate`, and `ErrorCount` while retaining `LastError` for troubleshooting.
 - **History**: `z.TRI_SyncProgress` appends to `z.SyncHistory` only when a run succeeds and delivers at least one row (`TotalRows > 0`).
 
 ## Uniform script parameter contract
@@ -267,8 +294,8 @@ All dynamic scripts (`z.SyncFilter.Script`, `InitializationScript`, `FilteredScr
 | `FilterID` | `Name` | Inputs (`@Param1`, `@Param2`) | Behavior and outputs (`@Param3`–`@Param6`, `@IsInitializationCompleted`) |
 | --- | --- | --- | --- |
 | `1` | `RowVersion` | — | Tracks `min_active_rowversion() - 1` (`binary(8)`) in `@Param3`/`@Param4`; sets `@Param3 = null` on init. |
-| `2` | `ChangeTracking` | `@Param1` = source table | Tracks `change_tracking_current_version()` (`bigint`) in `@Param3`/`@Param4`; clamps `@Param3` to `change_tracking_min_valid_version` on incremental runs. |
-| `3` | `ChangeDataCapture` | `@Param1` = source table | Tracks CDC LSNs (`binary(10)`) for `SchemaZSync_<Schema>_<Table>`. On init or null `@Param4`, aligns `@Param4` to `sys.dm_db_log_stats` `log_end_lsn` so lagged capture does not orphan deletes; preserves `@Param4` until `sys.fn_cdc_get_max_lsn()` catches up. |
+| `2` | `ChangeTracking` | `@Param1` = source table | Tracks `change_tracking_current_version()` (`bigint`) in `@Param3`/`@Param4`; clamps `@Param3` to `change_tracking_min_valid_version` without raising an error on incremental runs (monitoring CT retention/truncation is the caller's responsibility). |
+| `3` | `ChangeDataCapture` | `@Param1` = source table | Tracks CDC LSNs (`binary(10)`) for `SchemaZSync_<Schema>_<Table>`. On init or null `@Param4`, aligns `@Param4` to `sys.dm_db_log_stats` `log_end_lsn` so lagged capture does not orphan deletes; preserves `@Param4` until `sys.fn_cdc_get_max_lsn()` catches up; clamps `@Param3` to `cdc.change_tables.start_lsn` without raising an error if retention expires (monitoring CDC retention is the caller's responsibility). |
 | `4` | `Snapshot` | — | Always sets `@IsInitializationCompleted = 0`. |
 | `5` | `Identity` | `@Param1` = source table | Tracks `max($identity)` in `@Param3`/`@Param4`; initializes when `@IsInitializationCompleted = 0` or `@Param4` is null. |
 | `6` | `IdentityBack1000Rows` | `@Param1` = source table | Replays up to 1,000 rows at or below the prior identity watermark through the new watermark (`@Param3` is the exclusive lower bound, or `null` at table start). |
@@ -279,7 +306,7 @@ All dynamic scripts (`z.SyncFilter.Script`, `InitializationScript`, `FilteredScr
 
 ## Concurrency, isolation, and operational limits
 
-- **Per-config serialization**: `z.usp_SyncOne` acquires a non-blocking session-owned System semaphore `z.Sync:<ConfigID>` (`@LockTimeout = 0`). Overlapping calls for the same config print a message and exit cleanly.
+- **Per-config serialization and cancellation cleanup**: `z.usp_SyncOne` acquires a non-blocking session-owned System semaphore `z.Sync:<ConfigID>` (`@LockTimeout = 0`). Overlapping calls for the same config print a message and exit cleanly. Because SQL Server client attention/cancellation aborts T-SQL without running `CATCH`, an open cancelled connection continues holding its session semaphore and `SESSION_CONTEXT` until the connection closes/resets or executes `z.usp_SyncCleanup` on that same session (`z.usp_SyncCleanup` is a silent no-op if called from another session).
 - **No ambient caller transactions**: `z.usp_SyncOne` rejects `@@trancount > 0` with error `50000`. On error, its `catch` block rolls back any open transaction before recording progress.
 - **Source isolation level**: `z.SyncPublication.SourceTransactionIsolationLevel` defaults to `read uncommitted`. In Phase 1 (`z.usp_SyncOne`), it applies at procedure scope across both source and target and restores automatically on exit (`z.usp_SyncDeployTarget` switches to `read committed` internally so target DDL succeeds under `snapshot`). In Phase 2, the external app applies it only to its source connection. Using `read uncommitted` can read uncommitted rows that later roll back; using `snapshot` requires `ALLOW_SNAPSHOT_ISOLATION` on participating databases.
 - **CDC setup serialization**: `z.usp_SyncEnableChangeDataCaptureOnDB` serializes database-level CDC enablement with a session-scoped application lock so starting the SQL Agent capture job cannot deadlock against uncommitted `msdb` locks.

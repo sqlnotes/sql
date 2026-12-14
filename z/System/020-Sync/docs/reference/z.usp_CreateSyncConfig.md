@@ -37,6 +37,7 @@ If `@PublicationID` is omitted, the procedure resolves or creates the publicatio
 @TargetPreBatchScript nvarchar(max) = null
 @TargetPostBatchScript nvarchar(max) = null
 @TargetPostExecutionScript nvarchar(max) = null
+@InitDeltaIntervalInSecond int = 0
 ```
 
 - `@PublicationID` / `@PublicationName`: At least one must be supplied. When `@PublicationID` is `null`, `@PublicationName` is passed to `z.usp_CreateSyncPublisher` and the resulting ID is returned in `@PublicationID`.
@@ -46,6 +47,7 @@ If `@PublicationID` is omitted, the procedure resolves or creates the publicatio
   - `1`: Always delete progress and history rows for `@ConfigID`.
   - `2`: Delete progress and history rows only on an update where `InitializationScript`, `FilteredScript`, `FilterID`, `TargetObject`, `PublicationID`, `Param1`, `Param2`, or any `z.SyncConfigEvent` row changed.
 - `@ConfigID`: Output parameter returning the existing or newly allocated `ConfigID`.
+- `@InitDeltaIntervalInSecond`: Opt-in interval in seconds for interleaved delta passes between initialization batches (`0` by default, which disables interleaving for serialized initialization followed by delta). Updating this setting does not trigger `@ClearProgress = 2`.
 
 ## Results and side effects
 

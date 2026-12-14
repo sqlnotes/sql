@@ -13,12 +13,14 @@ begin
 		Param2 sql_variant,
 		TargetObject nvarchar(256) not null,
 		BatchSize int not null constraint DF_z_SyncConfig_BatchSize default ((1500)),
+		InitDeltaIntervalInSecond int not null constraint DF_z_SyncConfig_InitDeltaIntervalInSecond default ((0)),
 		IsActive bit not null constraint DF_z_SyncConfig_IsActive default ((1)),
 		constraint PK_z_SyncConfig primary key (ConfigID),
 		index IX_z_SyncConfig_PublicationID (PublicationID),
 		constraint UQ_z_SyncConfig_Name unique (Name),
 		constraint CK_z_SyncConfig_Name check (datalength(Name) = datalength(trim(Name)) and Name <> N''),
-		constraint CK_z_SyncConfig_TargetObject check (len(trim(TargetObject)) > 0)
+		constraint CK_z_SyncConfig_TargetObject check (len(trim(TargetObject)) > 0),
+		constraint CK_z_SyncConfig_InitDeltaIntervalInSecond check (InitDeltaIntervalInSecond >= 0)
 	);
 end
 go

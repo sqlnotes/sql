@@ -8,8 +8,9 @@ Creates or updates the runtime progress row for `@ConfigID` in `z.SyncProgress`,
 
 Behavior depends on which parameters are supplied:
 
-- **Start of run** (`@StartDate is not null`): Resets `StartDate`, clears `EndDate` and `SyncHistoryID`, resets `BatchCount` and `TotalRows` to `0`, and records session, host, application, and login metadata. If `@EndDate`, `@Error`, `@BatchCount`, `@TotalRows`, and `@IsInitializationCompleted` are all `null`, the procedure returns immediately without modifying checkpoints or error columns.
+- **Start of run** (`@StartDate is not null`): Resets `StartDate`, clears `EndDate` and `SyncHistoryID`, resets `BatchCount` and `TotalRows` to `0`, and records session, host, application, and login metadata. If `@EndDate`, `@Error`, `@BatchCount`, `@TotalRows`, and `@IsInitializationCompleted` are all `null` and `@SaveParameters = 0`, the procedure returns immediately without modifying checkpoints or error columns.
 - **Batch progress** (`@BatchCount` or `@TotalRows` supplied without `@EndDate` or `@Error`): Updates `BatchCount` and `TotalRows` while preserving checkpoints and error fields.
+- **Mid-run watermark checkpoint** (`@SaveParameters = 1` with `@Error is null` and `@EndDate is null`): Persists `@Param3`–`@Param6` (applying the same built-in empty-upper-bound coalescing as completion) and optional `@BatchCount`/`@TotalRows` while keeping `EndDate` null (`Status = 'Running'`) and leaving `IsInitializationCompleted` unchanged.
 - **Successful completion** (`@EndDate is not null and @Error is null`): Writes `@Param3`–`@Param6` and `@IsInitializationCompleted` (when non-null), clears `FirstErrorDate`, `CurrentErrorDate`, and `CurrentError`, and resets `ErrorCount` to `0` while keeping `LastError` for history. For built-in filters `Identity`, `Field`, and `Back5MinuteForward1Hour`, coalesces a `null` `@Param4` to `@Param3` (and for `Back5MinuteForward1Hour`, coalesces a `null` `@Param6` to `@Param5`) so an empty upper bound preserves the prior checkpoint.
 - **Failure** (`@Error is not null`): Leaves `Param3`–`Param6` and `IsInitializationCompleted` unchanged, sets `EndDate` (to `@EndDate` or `sysdatetime()`), records `CurrentError`, `LastError`, and `CurrentErrorDate`, sets `FirstErrorDate` when starting a new error streak, and increments `ErrorCount` (starting at `1` if `CurrentError` was previously `null`).
 
@@ -30,6 +31,7 @@ Behavior depends on which parameters are supplied:
 @TargetSessionID int = null
 @HostName nvarchar(128) = null
 @IsInitializationCompleted bit = null
+@SaveParameters bit = 0
 ```
 
 - `@HostName`: Defaults to `host_name()` on initial insert or start-of-run update, and preserves the existing value on later updates when `null`.

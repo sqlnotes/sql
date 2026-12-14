@@ -7,7 +7,8 @@ create or alter procedure z.usp_SyncEvaluateFilter
 	@Param4 sql_variant = null output,
 	@Param5 sql_variant = null output,
 	@Param6 sql_variant = null output,
-	@IsInitializationCompleted bit = null output
+	@IsInitializationCompleted bit = null output,
+	@EvaluateAsDelta bit = 0
 )
 as
 begin
@@ -18,7 +19,7 @@ begin
 	select	@PublicationID = c.PublicationID, @Param1 = c.Param1, @Param2 = c.Param2,
 			@SourceDatabaseName = sc.DatabaseName, @SourceConnectionString = sc.ConnectionString, @Script = f.Script,
 			@Param3 = g.Param3, @Param4 = g.Param4, @Param5 = g.Param5, @Param6 = g.Param6,
-			@IsInitializationCompleted = isnull(g.IsInitializationCompleted, 0)
+			@IsInitializationCompleted = iif(@EvaluateAsDelta = 1 and g.Param4 is not null, 1, isnull(g.IsInitializationCompleted, 0))
 	from z.SyncConfig c
 		inner join z.SyncFilter f on f.FilterID = c.FilterID
 		inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID

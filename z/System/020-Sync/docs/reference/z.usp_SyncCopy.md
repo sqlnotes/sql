@@ -37,12 +37,20 @@ All hook scripts and `@SourceScript` receive `@ConfigID`, `@PublicationID`, `@Is
 @SourceDatabaseName sysname = null
 @TargetDatabaseName sysname = null
 @IsInitializationCompleted bit = 1 output
+@FilteredScript nvarchar(max) = null
+@InitDeltaIntervalInSecond int = 0
+@BatchCount int = 0 output
+@TotalRows bigint = 0 output
+@RunExecutionEvents bit = 1
 ```
 
 - `@TargetObject`: 1-, 2-, or 3-part target object name. Four-part names or blank strings throw error `50000`.
 - `@SourceDatabaseName` / `@TargetDatabaseName`: Target databases on the local SQL Server instance. When `null`, `@SourceDatabaseName` defaults to the current database; `@TargetDatabaseName` falls back to the database part of `@TargetObject`, then the current database.
 - `@BatchSize`: Rows per cursor fetch (`1500` by default). Values `<= 0` or `null` disable cursor batching and execute a single insert.
 - `@Param1`–`@Param6` and `@IsInitializationCompleted`: In/out parameters passed through hooks and source scripts (`@IsInitializationCompleted` coalesces `null` to `1`).
+- `@FilteredScript`, `@InitDeltaIntervalInSecond`: Optional interleaved-delta settings supplied by `z.usp_SyncOne` during initialization (`@IsInitializationCompleted = 0`). When `@InitDeltaIntervalInSecond > 0` in cursor mode, pauses between batches while the cursor remains open whenever the interval elapses to evaluate the filter with `@EvaluateAsDelta = 1`, copy `@FilteredScript` via a nested `z.usp_SyncCopy` (`@RunExecutionEvents = 0`), checkpoint `Param3`–`Param6` (`@SaveParameters = 1`), and propagate delta outputs (including explicit `NULL`s) back to the outer state. See [Architecture and limitations](../architecture.md#copy-pipeline-and-lifecycle-hooks-zuspsynccopy).
+- `@BatchCount` / `@TotalRows`: In/out cumulative batch and row counters shared across interleaved deltas and initialization batches.
+- `@RunExecutionEvents`: When `1` (default), runs `PreExecution` and `PostExecution` hooks (and auto-completes `@IsInitializationCompleted = 1` when no `Controller`/`PostExecution` hook exists). Set to `0` on nested interleaved delta calls so outer `PreExecution`/`PostExecution` hooks run only once.
 
 ## Results and side effects
 
@@ -79,4 +87,4 @@ exec z.usp_SyncCopy
 
 ## Dependencies
 
-`z.SyncConfigEvent`, `z.fn_SqlVariantToBigint`, `z.usp_UpdateSyncProgress`.
+`z.SyncConfigEvent`, `z.fn_SqlVariantToBigint`, `z.usp_SyncEvaluateFilter`, `z.usp_UpdateSyncProgress`.

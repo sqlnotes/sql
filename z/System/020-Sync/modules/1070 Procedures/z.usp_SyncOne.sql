@@ -15,14 +15,14 @@ begin
 
 	declare	@PublicationID int, @InitializationScript nvarchar(max), @FilteredScript nvarchar(max),
 			@FilterName nvarchar(128), @Param1 sql_variant, @Param2 sql_variant,
-			@TargetObject nvarchar(256), @BatchSize int,
+			@TargetObject nvarchar(256), @BatchSize int, @InitDeltaIntervalInSecond int,
 			@SourceDatabaseName sysname, @TargetDatabaseName sysname,
 			@SourceTransactionIsolationLevel varchar(32), @IsRemote bit;
 
 	select	@ConfigID = c.ConfigID, @ConfigName = c.Name, @PublicationID = c.PublicationID,
 			@InitializationScript = c.InitializationScript, @FilteredScript = c.FilteredScript,
 			@FilterName = f.Name, @Param1 = c.Param1, @Param2 = c.Param2,
-			@TargetObject = c.TargetObject, @BatchSize = c.BatchSize,
+			@TargetObject = c.TargetObject, @BatchSize = c.BatchSize, @InitDeltaIntervalInSecond = c.InitDeltaIntervalInSecond,
 			@SourceDatabaseName = sc.DatabaseName, @TargetDatabaseName = tc.DatabaseName,
 			@SourceTransactionIsolationLevel = pub.SourceTransactionIsolationLevel,
 			@IsRemote = iif(sc.ConnectionString is not null or tc.ConnectionString is not null, 1, 0)
@@ -65,7 +65,11 @@ begin
 		set transaction isolation level snapshot;
 
 	declare	@Param3 sql_variant, @Param4 sql_variant, @Param5 sql_variant, @Param6 sql_variant,
-			@SessionID int = @@spid, @IsInitializationCompleted bit,
+			@EvalParam3 sql_variant, @EvalParam4 sql_variant, @EvalParam5 sql_variant, @EvalParam6 sql_variant,
+			@EvalIsInitCompleted bit,
+			@SessionID int = @@spid, @IsInitializationCompleted bit, @SavedIsInitCompleted bit = 0,
+			@CanInterleave bit = iif(@InitDeltaIntervalInSecond > 0 and @InitializationScript is not null and isnull(@BatchSize, 0) > 0 and @FilterName <> N'Snapshot', 1, 0),
+			@RanInit bit = 0,
 			@SourceTable nvarchar(256) = try_convert(nvarchar(256), @Param1),
 			@SourceScript nvarchar(max),
 			@Now datetime2(7), @Error nvarchar(max);
@@ -79,16 +83,40 @@ begin
 		else if @SourceTable is not null and @FilterName = N'ChangeDataCapture'
 			exec z.usp_SyncEnableChangeDataCapture @DatabaseName = @SourceDatabaseName, @TableName = @SourceTable;
 
+		select	@SavedIsInitCompleted = IsInitializationCompleted,
+				@Param3 = Param3, @Param4 = Param4, @Param5 = Param5, @Param6 = Param6
+		from z.SyncProgress
+		where ConfigID = @ConfigID;
+
 		exec z.usp_SyncEvaluateFilter	@ConfigID = @ConfigID,
 										@Param1 = @Param1 output, @Param2 = @Param2 output,
-										@Param3 = @Param3 output, @Param4 = @Param4 output,
-										@Param5 = @Param5 output, @Param6 = @Param6 output,
-										@IsInitializationCompleted = @IsInitializationCompleted output;
+										@Param3 = @EvalParam3 output, @Param4 = @EvalParam4 output,
+										@Param5 = @EvalParam5 output, @Param6 = @EvalParam6 output,
+										@IsInitializationCompleted = @EvalIsInitCompleted output;
 
-		if @IsInitializationCompleted = 0
+		if @SavedIsInitCompleted = 0 and @Param4 is not null and @CanInterleave = 1
+		begin
+			select @IsInitializationCompleted = 0;
 			exec z.usp_SyncDeployTarget @ConfigID = @ConfigID;
+		end
+		else
+		begin
+			select	@Param3 = @EvalParam3, @Param4 = @EvalParam4,
+					@Param5 = @EvalParam5, @Param6 = @EvalParam6,
+					@IsInitializationCompleted = @EvalIsInitCompleted;
+			if @IsInitializationCompleted = 0
+			begin
+				exec z.usp_SyncDeployTarget @ConfigID = @ConfigID;
+				if @CanInterleave = 1 and @Param4 is not null
+					exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
+													@Param3 = @Param3, @Param4 = @Param4, @Param5 = @Param5, @Param6 = @Param6,
+													@SaveParameters = 1;
+			end;
+		end;
 
-		select @SourceScript = iif(@IsInitializationCompleted = 0 and @InitializationScript is not null, @InitializationScript, @FilteredScript);
+		select	@RanInit = iif(@IsInitializationCompleted = 0 and @InitializationScript is not null, 1, 0),
+				@SourceScript = iif(@IsInitializationCompleted = 0 and @InitializationScript is not null, @InitializationScript, @FilteredScript),
+				@InitDeltaIntervalInSecond = iif(@IsInitializationCompleted = 0 and @CanInterleave = 1, @InitDeltaIntervalInSecond, 0);
 
 		exec z.usp_SyncCopy	@ConfigID = @ConfigID, @PublicationID = @PublicationID,
 							@SourceScript = @SourceScript, @TargetObject = @TargetObject,
@@ -96,12 +124,50 @@ begin
 							@Param1 = @Param1 output, @Param2 = @Param2 output, @Param3 = @Param3 output,
 							@Param4 = @Param4 output, @Param5 = @Param5 output, @Param6 = @Param6 output,
 							@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
-							@IsInitializationCompleted = @IsInitializationCompleted output;
+							@IsInitializationCompleted = @IsInitializationCompleted output,
+							@FilteredScript = @FilteredScript,
+							@InitDeltaIntervalInSecond = @InitDeltaIntervalInSecond;
 
 		select @Now = sysdatetime();
 		exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
 										@Param3 = @Param3, @Param4 = @Param4, @Param5 = @Param5, @Param6 = @Param6,
 										@EndDate = @Now, @IsInitializationCompleted = @IsInitializationCompleted;
+
+		if @RanInit = 1 and @IsInitializationCompleted = 1 and @FilterName <> N'Snapshot' and @FilteredScript is not null
+		begin
+			declare	@DeltaParam1 sql_variant, @DeltaParam2 sql_variant, @DeltaParam3 sql_variant,
+					@DeltaParam4 sql_variant, @DeltaParam5 sql_variant, @DeltaParam6 sql_variant,
+					@DeltaIsInitCompleted bit;
+			select @Now = sysdatetime();
+			exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID, @StartDate = @Now,
+											@SourceSessionID = @SessionID, @TargetSessionID = @SessionID;
+			exec z.usp_SyncEvaluateFilter	@ConfigID = @ConfigID,
+											@Param1 = @DeltaParam1 output, @Param2 = @DeltaParam2 output,
+											@Param3 = @DeltaParam3 output, @Param4 = @DeltaParam4 output,
+											@Param5 = @DeltaParam5 output, @Param6 = @DeltaParam6 output,
+											@IsInitializationCompleted = @DeltaIsInitCompleted output;
+			if @DeltaIsInitCompleted = 1
+			begin
+				exec z.usp_SyncCopy	@ConfigID = @ConfigID, @PublicationID = @PublicationID,
+									@SourceScript = @FilteredScript, @TargetObject = @TargetObject,
+									@BatchSize = @BatchSize,
+									@Param1 = @DeltaParam1 output, @Param2 = @DeltaParam2 output, @Param3 = @DeltaParam3 output,
+									@Param4 = @DeltaParam4 output, @Param5 = @DeltaParam5 output, @Param6 = @DeltaParam6 output,
+									@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
+									@IsInitializationCompleted = @DeltaIsInitCompleted output;
+				select @Now = sysdatetime();
+				exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
+												@Param3 = @DeltaParam3, @Param4 = @DeltaParam4, @Param5 = @DeltaParam5, @Param6 = @DeltaParam6,
+												@EndDate = @Now, @IsInitializationCompleted = @DeltaIsInitCompleted;
+			end
+			else
+			begin
+				select @Now = sysdatetime();
+				exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
+												@Param3 = @Param3, @Param4 = @Param4, @Param5 = @Param5, @Param6 = @Param6,
+												@EndDate = @Now, @IsInitializationCompleted = @IsInitializationCompleted;
+			end;
+		end;
 		exec z.usp_ReleaseSemaphore @SemaphoreName = @SemaphoreName, @SuppressException = 1, @Slot = @LockSlot, @LockOwner = 'Session';
 	end try
 	begin catch

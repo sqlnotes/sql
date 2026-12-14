@@ -11,7 +11,8 @@ create or alter procedure z.usp_SyncGenerateConfig
 	@UseVarcharDateTime bit = 0,
 	@AlternatePrimaryKey varchar(3000) = null,
 	@GenerateInitializationScript bit = 1,
-	@TargetTableName nvarchar(256) = null
+	@TargetTableName nvarchar(256) = null,
+	@InitDeltaIntervalInSecond int = null
 )
 as
 begin
@@ -191,15 +192,15 @@ order by a0.__$start_lsn, ___IsDeleted___ desc;';
 	if @IsNew = 1
 	begin
 		select @ConfigID = next value for z.SeqSyncConfig, @NeedInitialize = 1;
-		insert into z.SyncConfig(ConfigID, Name, PublicationID, InitializationScript, FilterID, FilteredScript, Param1, Param2, TargetObject, BatchSize, IsActive)
-			values(@ConfigID, @ConfigName, @PublicationID, @InitialScript, @FilterID, @FilteredScript, @Param1, @Param2, @InterfaceName, @BatchSize, @Activate);
+		insert into z.SyncConfig(ConfigID, Name, PublicationID, InitializationScript, FilterID, FilteredScript, Param1, Param2, TargetObject, BatchSize, InitDeltaIntervalInSecond, IsActive)
+			values(@ConfigID, @ConfigName, @PublicationID, @InitialScript, @FilterID, @FilteredScript, @Param1, @Param2, @InterfaceName, @BatchSize, isnull(@InitDeltaIntervalInSecond, 0), @Activate);
 	end
 	else
 	begin
 		update z.SyncConfig
 			set PublicationID = @PublicationID, IsActive = @Activate, InitializationScript = @InitialScript,
 				FilterID = @FilterID, FilteredScript = @FilteredScript, Param1 = @Param1, Param2 = @Param2,
-				TargetObject = @InterfaceName
+				TargetObject = @InterfaceName, InitDeltaIntervalInSecond = isnull(@InitDeltaIntervalInSecond, InitDeltaIntervalInSecond)
 		where ConfigID = @ConfigID;
 
 		if @NeedInitialize = 1 or (@UpdateAndInitializeWhenNeeded = 1 and @Changed = 1)

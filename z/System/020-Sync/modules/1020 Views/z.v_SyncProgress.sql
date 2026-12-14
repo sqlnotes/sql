@@ -2,7 +2,7 @@ create or alter view z.v_SyncProgress
 as
 select	c.ConfigID, c.Name, c.PublicationID, pub.Name PublicationName, f.Name FilterName,
 		sc.Name SourceConnectionName, tc.Name TargetConnectionName,
-		c.BatchSize, pub.SyncIntervalInSecond,
+		c.BatchSize, c.InitDeltaIntervalInSecond, pub.SyncIntervalInSecond,
 		c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive IsActive,
 		case
 			when p.ConfigID is null then 'NotStarted'

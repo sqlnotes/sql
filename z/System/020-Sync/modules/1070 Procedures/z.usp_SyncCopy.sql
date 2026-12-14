@@ -13,12 +13,21 @@ create or alter procedure z.usp_SyncCopy
 	@Param6 sql_variant = null output,
 	@SourceDatabaseName sysname = null,
 	@TargetDatabaseName sysname = null,
-	@IsInitializationCompleted bit = 1 output
+	@IsInitializationCompleted bit = 1 output,
+	@FilteredScript nvarchar(max) = null,
+	@InitDeltaIntervalInSecond int = 0,
+	@BatchCount int = 0 output,
+	@TotalRows bigint = 0 output,
+	@RunExecutionEvents bit = 1
 )
 as
 begin
 	set nocount, xact_abort on;
-	select @IsInitializationCompleted = isnull(@IsInitializationCompleted, 1);
+	select	@IsInitializationCompleted = isnull(@IsInitializationCompleted, 1),
+			@InitDeltaIntervalInSecond = isnull(@InitDeltaIntervalInSecond, 0),
+			@BatchCount = isnull(@BatchCount, 0),
+			@TotalRows = isnull(@TotalRows, 0),
+			@RunExecutionEvents = isnull(@RunExecutionEvents, 1);
 
 	declare	@TargetDb sysname = isnull(@TargetDatabaseName, parsename(@TargetObject, 3)),
 			@TargetSchema sysname = parsename(@TargetObject, 2),
@@ -67,7 +76,7 @@ exec sys.sp_cursoropen @Handle output, @SourceScript, @ScrollOpt output, @CcOpt 
 			@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
 			@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
 
-	if @ControllerPreExecutionScript is not null
+	if @RunExecutionEvents = 1 and @ControllerPreExecutionScript is not null
 	begin
 		exec sys.sp_executesql	@ControllerPreExecutionScript, @ScriptParams,
 								@ConfigID, @PublicationID, @IsInitializationCompleted output,
@@ -77,7 +86,7 @@ exec sys.sp_cursoropen @Handle output, @SourceScript, @ScrollOpt output, @CcOpt 
 				@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
 				@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
 	end;
-	if @SourcePreExecutionScript is not null
+	if @RunExecutionEvents = 1 and @SourcePreExecutionScript is not null
 	begin
 		exec @SourceProc	@SourcePreExecutionScript, @ScriptParams,
 							@ConfigID, @PublicationID, @IsInitializationCompleted output,
@@ -87,7 +96,7 @@ exec sys.sp_cursoropen @Handle output, @SourceScript, @ScrollOpt output, @CcOpt 
 				@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
 				@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
 	end;
-	if @TargetPreExecutionScript is not null
+	if @RunExecutionEvents = 1 and @TargetPreExecutionScript is not null
 	begin
 		exec @TargetProc	@TargetPreExecutionScript, @ScriptParams,
 							@ConfigID, @PublicationID, @IsInitializationCompleted output,
@@ -135,10 +144,12 @@ exec sys.sp_cursoropen @Handle output, @SourceScript, @ScrollOpt output, @CcOpt 
 	from @SourceColumns;
 
 	declare	@InsertTarget nvarchar(max) = N'insert into ' + @Target + N' (' + @TargetObjectFieldList + N')',
-			@OuterParams nvarchar(max) = N'@ConfigID int, @PublicationID int, @IsInitializationCompleted bit output, @Param1 sql_variant output, @Param2 sql_variant output, @Param3 sql_variant output, @Param4 sql_variant output, @Param5 sql_variant output, @Param6 sql_variant output, @Param1Bigint bigint output, @Param2Bigint bigint output, @Param3Bigint bigint output, @Param4Bigint bigint output, @Param5Bigint bigint output, @Param6Bigint bigint output, @BatchSize int, @SourceScript nvarchar(max), @SourceProc nvarchar(300), @TargetProc nvarchar(300), @ScriptParams nvarchar(max), @OpenSql nvarchar(max), @OpenParams nvarchar(max), @FetchSql nvarchar(max), @ControllerPreBatchScript nvarchar(max), @ControllerPostBatchScript nvarchar(max), @SourcePreBatchScript nvarchar(max), @SourcePostBatchScript nvarchar(max), @TargetPreBatchScript nvarchar(max), @TargetPostBatchScript nvarchar(max)';
+			@OuterParams nvarchar(max) = N'@ConfigID int, @PublicationID int, @IsInitializationCompleted bit output, @Param1 sql_variant output, @Param2 sql_variant output, @Param3 sql_variant output, @Param4 sql_variant output, @Param5 sql_variant output, @Param6 sql_variant output, @Param1Bigint bigint output, @Param2Bigint bigint output, @Param3Bigint bigint output, @Param4Bigint bigint output, @Param5Bigint bigint output, @Param6Bigint bigint output, @BatchSize int, @SourceScript nvarchar(max), @FilteredScript nvarchar(max), @InitDeltaIntervalInSecond int, @TargetObject nvarchar(256), @SourceDatabaseName sysname, @TargetDatabaseName sysname, @BatchCount int output, @TotalRows bigint output, @SourceProc nvarchar(300), @TargetProc nvarchar(300), @ScriptParams nvarchar(max), @OpenSql nvarchar(max), @OpenParams nvarchar(max), @FetchSql nvarchar(max), @ControllerPreBatchScript nvarchar(max), @ControllerPostBatchScript nvarchar(max), @SourcePreBatchScript nvarchar(max), @SourcePostBatchScript nvarchar(max), @TargetPreBatchScript nvarchar(max), @TargetPostBatchScript nvarchar(max)';
 
 	declare @SQL nvarchar(max) = N'
-declare	@Handle int, @FetchStatus int, @RowsInBatch int, @TotalRows bigint = 0, @BatchCount int = 0;
+declare	@Handle int, @FetchStatus int, @RowsInBatch int, @LastDeltaAt datetime2(7) = sysdatetime(),
+		@DeltaParam1 sql_variant, @DeltaParam2 sql_variant, @DeltaParam3 sql_variant,
+		@DeltaParam4 sql_variant, @DeltaParam5 sql_variant, @DeltaParam6 sql_variant, @DeltaDone bit;
 begin try
 	if isnull(@BatchSize, 0) <= 0
 	begin
@@ -246,6 +257,38 @@ begin try
 					select @Handle = null;
 				break;
 			end;
+
+			if @InitDeltaIntervalInSecond > 0 and @FilteredScript is not null and @IsInitializationCompleted = 0
+				and datediff_big(millisecond, @LastDeltaAt, sysdatetime()) >= cast(@InitDeltaIntervalInSecond as bigint) * 1000
+			begin
+				exec z.usp_SyncEvaluateFilter	@ConfigID = @ConfigID,
+												@Param1 = @DeltaParam1 output, @Param2 = @DeltaParam2 output,
+												@Param3 = @DeltaParam3 output, @Param4 = @DeltaParam4 output,
+												@Param5 = @DeltaParam5 output, @Param6 = @DeltaParam6 output,
+												@IsInitializationCompleted = @DeltaDone output,
+												@EvaluateAsDelta = 1;
+				if @DeltaDone = 1
+				begin
+					exec z.usp_SyncCopy	@ConfigID = @ConfigID, @PublicationID = @PublicationID,
+										@SourceScript = @FilteredScript, @TargetObject = @TargetObject,
+										@BatchSize = @BatchSize,
+										@Param1 = @DeltaParam1 output, @Param2 = @DeltaParam2 output, @Param3 = @DeltaParam3 output,
+										@Param4 = @DeltaParam4 output, @Param5 = @DeltaParam5 output, @Param6 = @DeltaParam6 output,
+										@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
+										@IsInitializationCompleted = @DeltaDone output,
+										@BatchCount = @BatchCount output, @TotalRows = @TotalRows output,
+										@RunExecutionEvents = 0;
+					exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
+													@Param3 = @DeltaParam3, @Param4 = @DeltaParam4, @Param5 = @DeltaParam5, @Param6 = @DeltaParam6,
+													@BatchCount = @BatchCount, @TotalRows = @TotalRows,
+													@SaveParameters = 1;
+					select	@Param3 = @DeltaParam3, @Param4 = @DeltaParam4,
+							@Param5 = @DeltaParam5, @Param6 = @DeltaParam6;
+					select	@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
+							@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
+				end;
+				select @LastDeltaAt = sysdatetime();
+			end;
 		end;
 
 		if isnull(@Handle, 0) > 0
@@ -276,6 +319,9 @@ end catch;';
 								@Param1Bigint = @Param1Bigint output, @Param2Bigint = @Param2Bigint output, @Param3Bigint = @Param3Bigint output,
 								@Param4Bigint = @Param4Bigint output, @Param5Bigint = @Param5Bigint output, @Param6Bigint = @Param6Bigint output,
 								@BatchSize = @BatchSize, @SourceScript = @SourceScript,
+								@FilteredScript = @FilteredScript, @InitDeltaIntervalInSecond = @InitDeltaIntervalInSecond,
+								@TargetObject = @TargetObject, @SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
+								@BatchCount = @BatchCount output, @TotalRows = @TotalRows output,
 								@SourceProc = @SourceProc, @TargetProc = @TargetProc,
 								@ScriptParams = @ScriptParams,
 								@OpenSql = @OpenSql, @OpenParams = @OpenParams, @FetchSql = @FetchSql,
@@ -293,32 +339,35 @@ end catch;';
 		throw;
 	end catch;
 
-	if @TargetPostExecutionScript is not null
+	if @RunExecutionEvents = 1
 	begin
-		exec @TargetProc	@TargetPostExecutionScript, @ScriptParams,
-							@ConfigID, @PublicationID, @IsInitializationCompleted output,
-							@Param1 output, @Param2 output, @Param3 output, @Param4 output, @Param5 output, @Param6 output,
-							@Param1Bigint, @Param2Bigint, @Param3Bigint, @Param4Bigint, @Param5Bigint, @Param6Bigint;
-		select	@Param1Bigint = z.fn_SqlVariantToBigint(@Param1), @Param2Bigint = z.fn_SqlVariantToBigint(@Param2),
-				@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
-				@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
-	end;
-	if @SourcePostExecutionScript is not null
-	begin
-		exec @SourceProc	@SourcePostExecutionScript, @ScriptParams,
-							@ConfigID, @PublicationID, @IsInitializationCompleted output,
-							@Param1 output, @Param2 output, @Param3 output, @Param4 output, @Param5 output, @Param6 output,
-							@Param1Bigint, @Param2Bigint, @Param3Bigint, @Param4Bigint, @Param5Bigint, @Param6Bigint;
-		select	@Param1Bigint = z.fn_SqlVariantToBigint(@Param1), @Param2Bigint = z.fn_SqlVariantToBigint(@Param2),
-				@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
-				@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
-	end;
-	if @ControllerPostExecutionScript is not null
-		exec sys.sp_executesql	@ControllerPostExecutionScript, @ScriptParams,
+		if @TargetPostExecutionScript is not null
+		begin
+			exec @TargetProc	@TargetPostExecutionScript, @ScriptParams,
 								@ConfigID, @PublicationID, @IsInitializationCompleted output,
 								@Param1 output, @Param2 output, @Param3 output, @Param4 output, @Param5 output, @Param6 output,
 								@Param1Bigint, @Param2Bigint, @Param3Bigint, @Param4Bigint, @Param5Bigint, @Param6Bigint;
-	else if @IsInitializationCompleted = 0
-		select @IsInitializationCompleted = 1;
+			select	@Param1Bigint = z.fn_SqlVariantToBigint(@Param1), @Param2Bigint = z.fn_SqlVariantToBigint(@Param2),
+					@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
+					@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
+		end;
+		if @SourcePostExecutionScript is not null
+		begin
+			exec @SourceProc	@SourcePostExecutionScript, @ScriptParams,
+								@ConfigID, @PublicationID, @IsInitializationCompleted output,
+								@Param1 output, @Param2 output, @Param3 output, @Param4 output, @Param5 output, @Param6 output,
+								@Param1Bigint, @Param2Bigint, @Param3Bigint, @Param4Bigint, @Param5Bigint, @Param6Bigint;
+			select	@Param1Bigint = z.fn_SqlVariantToBigint(@Param1), @Param2Bigint = z.fn_SqlVariantToBigint(@Param2),
+					@Param3Bigint = z.fn_SqlVariantToBigint(@Param3), @Param4Bigint = z.fn_SqlVariantToBigint(@Param4),
+					@Param5Bigint = z.fn_SqlVariantToBigint(@Param5), @Param6Bigint = z.fn_SqlVariantToBigint(@Param6);
+		end;
+		if @ControllerPostExecutionScript is not null
+			exec sys.sp_executesql	@ControllerPostExecutionScript, @ScriptParams,
+									@ConfigID, @PublicationID, @IsInitializationCompleted output,
+									@Param1 output, @Param2 output, @Param3 output, @Param4 output, @Param5 output, @Param6 output,
+									@Param1Bigint, @Param2Bigint, @Param3Bigint, @Param4Bigint, @Param5Bigint, @Param6Bigint;
+		else if @IsInitializationCompleted = 0
+			select @IsInitializationCompleted = 1;
+	end;
 end
 go

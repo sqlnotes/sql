@@ -25,7 +25,8 @@ create or alter procedure z.usp_CreateSyncConfig
 	@TargetPreExecutionScript nvarchar(max) = null,
 	@TargetPreBatchScript nvarchar(max) = null,
 	@TargetPostBatchScript nvarchar(max) = null,
-	@TargetPostExecutionScript nvarchar(max) = null
+	@TargetPostExecutionScript nvarchar(max) = null,
+	@InitDeltaIntervalInSecond int = 0
 )
 as
 begin
@@ -49,15 +50,15 @@ begin
 									or exists (select c.Param2 except select @Param2), 1, 0),
 			@ConfigID = c.ConfigID, PublicationID = @PublicationID, InitializationScript = @InitializationScript,
 			FilterID = @FilterID, FilteredScript = @FilteredScript, Param1 = @Param1, Param2 = @Param2,
-			TargetObject = @TargetObject, BatchSize = @BatchSize,
+			TargetObject = @TargetObject, BatchSize = @BatchSize, InitDeltaIntervalInSecond = @InitDeltaIntervalInSecond,
 			IsActive = @IsActive, Description = @Description
 	from z.SyncConfig c
 	where c.Name = @Name;
 	if @@rowcount = 0
 	begin
 		select @ConfigID = next value for z.SeqSyncConfig;
-		insert into z.SyncConfig(ConfigID, Name, PublicationID, Description, InitializationScript, FilterID, FilteredScript, Param1, Param2, TargetObject, BatchSize, IsActive)
-			values(@ConfigID, @Name, @PublicationID, @Description, @InitializationScript, @FilterID, @FilteredScript, @Param1, @Param2, @TargetObject, @BatchSize, @IsActive);
+		insert into z.SyncConfig(ConfigID, Name, PublicationID, Description, InitializationScript, FilterID, FilteredScript, Param1, Param2, TargetObject, BatchSize, InitDeltaIntervalInSecond, IsActive)
+			values(@ConfigID, @Name, @PublicationID, @Description, @InitializationScript, @FilterID, @FilteredScript, @Param1, @Param2, @TargetObject, @BatchSize, @InitDeltaIntervalInSecond, @IsActive);
 	end;
 
 	declare @EventChanges table (ActionName nvarchar(10) not null);

@@ -14,11 +14,13 @@ Execution flow for a matching active config:
 2. Applies `pub.SourceTransactionIsolationLevel` to the session (`read uncommitted`, `read committed`, `repeatable read`, `serializable`, or `snapshot`).
 3. Marks run start in `z.SyncProgress` via `z.usp_UpdateSyncProgress`.
 4. When `@Param1` is non-null and the filter is `ChangeTracking` or `ChangeDataCapture`, ensures Change Tracking or Change Data Capture is enabled on the source table.
-5. Evaluates the config's filter via `z.usp_SyncEvaluateFilter`.
-6. When `@IsInitializationCompleted = 0`, deploys stored target scripts via `z.usp_SyncDeployTarget`.
+5. Evaluates the config's filter via `z.usp_SyncEvaluateFilter` (producing updated `@Param1`–`@Param6` and `@IsInitializationCompleted`).
+6. When `z.SyncProgress` already holds a saved watermark (`Param4 is not null`) with `IsInitializationCompleted = 0` and interleaved delta is eligible (`InitDeltaIntervalInSecond > 0`, `InitializationScript is not null`, `BatchSize > 0`, non-`Snapshot`), keeps the saved `Param3`–`Param6` and `@IsInitializationCompleted = 0` while retaining the filter's `@Param1`/`@Param2`, then deploys target scripts via `z.usp_SyncDeployTarget`. Otherwise applies the filter's outputs, deploys target scripts when `@IsInitializationCompleted = 0`, and checkpoints initial `Param3`–`Param6` (`@SaveParameters = 1`) when interleaved delta is eligible and `@Param4 is not null`.
 7. Selects `@InitializationScript` if `@IsInitializationCompleted = 0` and `@InitializationScript` is non-null; otherwise selects `@FilteredScript`.
-8. Transfers rows and runs lifecycle hooks via `z.usp_SyncCopy`.
-9. Persists final `@Param3`–`@Param6`, `@EndDate`, and `@IsInitializationCompleted` via `z.usp_UpdateSyncProgress` and releases the semaphore.
+8. Transfers rows and runs lifecycle hooks via `z.usp_SyncCopy` (with optional periodic interleaved deltas when `InitDeltaIntervalInSecond > 0`; see [Architecture and limitations](../architecture.md#copy-pipeline-and-lifecycle-hooks-zuspsynccopy)).
+9. Persists `@Param3`–`@Param6`, `@EndDate`, and `@IsInitializationCompleted` via `z.usp_UpdateSyncProgress` (writing a `z.SyncHistory` row when `TotalRows > 0`).
+10. When a non-`Snapshot` initialization just completed (`0 -> 1`) and `@FilteredScript is not null`, marks a trailing delta start in `z.SyncProgress` and evaluates the filter. If it evaluates in delta mode, copies `@FilteredScript` and persists completion (writing a second `z.SyncHistory` row if rows were copied); otherwise closes the progress row while preserving the init watermarks. If the trailing delta fails or is cancelled, `IsInitializationCompleted = 1` remains saved so the next run executes delta-only.
+11. Releases the semaphore.
 
 ## Parameters and defaults
 
@@ -37,7 +39,7 @@ No result set.
 
 - If no active config (with active publication, source connection, and target connection) matches, prints `'Could not find an active Sync config.'` and returns without error.
 - If another session already holds `z.Sync:<ConfigID>`, prints a message that the config is already running and returns without error.
-- Updates `z.SyncProgress` at start, after each non-empty batch (through `z.usp_SyncCopy`), and upon completion or error.
+- Updates `z.SyncProgress` at start, after each non-empty batch (through `z.usp_SyncCopy`), at mid-run watermark checkpoints during interleaved initialization, and upon completion or error.
 - On error inside the run: rolls back any open transaction, resets transaction isolation level to `read committed`, records `z.fn_GetFullErrorMessage()` via `z.usp_UpdateSyncProgress`, releases the semaphore, and rethrows if `@RaiseError = 1`.
 - Throws error `50000` when:
   - Called inside an active transaction (`@@trancount > 0`).
@@ -48,9 +50,9 @@ No result set.
 
 - **No caller transaction**: Sets `nocount, xact_abort on` and rejects execution when `@@trancount > 0`.
 - **Local instance only (Phase 1)**: Source and target must reside on the local SQL Server instance (`ConnectionString is null` on both `z.SyncConnection` rows). Cross-server synchronization with a non-null `ConnectionString` is reserved for the upcoming external Sync application.
-- **Session isolation level**: The isolation level set from `z.SyncPublication.SourceTransactionIsolationLevel` remains active on the caller's session after a successful run (it is reset to `read committed` only in the `CATCH` path).
-- **Concurrency**: Single-flight per config via `z.usp_AcquireSemaphore` (`@LockOwner = 'Session'`, `@LockTimeout = 0`).
-- **Permissions**: Requires `EXECUTE` on the Sync and Semaphore procedures listed in Dependencies, `SELECT` on `z.SyncConfig`, `z.SyncFilter`, `z.SyncPublication`, and `z.SyncConnection`, plus source/target permissions needed by filter evaluation, optional CT/CDC enablement, target deployment, and `z.usp_SyncCopy`.
+- **Session isolation level**: `SET TRANSACTION ISOLATION LEVEL` from `z.SyncPublication.SourceTransactionIsolationLevel` applies at procedure scope for the duration of `z.usp_SyncOne` and SQL Server restores the caller's isolation level automatically on exit (`CATCH` also resets to `read committed` before writing error progress).
+- **Concurrency**: Single-flight per config via `z.usp_AcquireSemaphore` (`@LockOwner = 'Session'`, `@LockTimeout = 0`). If a client cancels or times out `z.usp_SyncOne`, SQL Server aborts T-SQL without running `CATCH`, leaving the session semaphore and `SESSION_CONTEXT` held until the connection closes/resets or calls [z.usp_SyncCleanup](z.usp_SyncCleanup.md) on the same session.
+- **Permissions**: Requires `EXECUTE` on the Sync and Semaphore procedures listed in Dependencies, `SELECT` on `z.SyncConfig`, `z.SyncFilter`, `z.SyncPublication`, `z.SyncConnection`, and `z.SyncProgress`, plus source/target permissions needed by filter evaluation, optional CT/CDC enablement, target deployment, and `z.usp_SyncCopy`.
 
 ## Example
 
@@ -60,4 +62,4 @@ exec z.usp_SyncOne @ConfigName = N'1:[dbo].[Orders]';
 
 ## Dependencies
 
-`z.SyncConfig`, `z.SyncFilter`, `z.SyncPublication`, `z.SyncConnection`, `z.usp_AcquireSemaphore`, `z.usp_ReleaseSemaphore`, `z.usp_UpdateSyncProgress`, `z.usp_SyncEnableChangeTracking`, `z.usp_SyncEnableChangeDataCapture`, `z.usp_SyncEvaluateFilter`, `z.usp_SyncDeployTarget`, `z.usp_SyncCopy`, `z.fn_GetFullErrorMessage`.
+`z.SyncConfig`, `z.SyncFilter`, `z.SyncPublication`, `z.SyncConnection`, `z.SyncProgress`, `z.usp_AcquireSemaphore`, `z.usp_ReleaseSemaphore`, `z.usp_UpdateSyncProgress`, `z.usp_SyncEnableChangeTracking`, `z.usp_SyncEnableChangeDataCapture`, `z.usp_SyncEvaluateFilter`, `z.usp_SyncDeployTarget`, `z.usp_SyncCopy`, `z.fn_GetFullErrorMessage`.

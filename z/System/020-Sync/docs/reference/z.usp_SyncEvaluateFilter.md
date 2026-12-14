@@ -19,10 +19,12 @@ Before executing the filter script, the procedure loads `Param1` and `Param2` fr
 @Param5 sql_variant = null output
 @Param6 sql_variant = null output
 @IsInitializationCompleted bit = null output
+@EvaluateAsDelta bit = 0
 ```
 
 - `@ConfigID`: Active configuration ID in `z.SyncConfig`.
 - `@Param1`–`@Param6` and `@IsInitializationCompleted`: Output parameters populated from config/progress metadata and then updated by the filter script. Any caller-supplied input values are overwritten before the filter script runs.
+- `@EvaluateAsDelta`: When `1` and `z.SyncProgress.Param4` is non-null, evaluates the filter script with `@IsInitializationCompleted = 1` so incremental delta ranges can be computed while initialization is still incomplete (used by interleaved delta passes during initialization).
 
 ## Results and side effects
 

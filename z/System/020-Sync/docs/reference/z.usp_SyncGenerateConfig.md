@@ -30,6 +30,7 @@ Supported `@SyncMethod` values:
 @AlternatePrimaryKey varchar(3000) = null
 @GenerateInitializationScript bit = 1
 @TargetTableName nvarchar(256) = null
+@InitDeltaIntervalInSecond int = null
 ```
 
 - `@PublicationID`: Existing publication in `z.SyncPublication`.
@@ -42,6 +43,7 @@ Supported `@SyncMethod` values:
 - `@AlternatePrimaryKey`: Comma-separated column list overriding the physical primary key for merge matching (listed computed columns are also retained in the source projection).
 - `@GenerateInitializationScript`: When `1` (default), generates and stores the 4 target deployment scripts (`ScriptOrder` 1–4: schema, table, interface view, trigger) in `z.SyncSubscriptionInitializationScript`.
 - `@TargetTableName`: Optional 1- or 2-part target name (`[Schema].[Table]` or `[Table]`, without database or server qualifiers). Defaults to the source schema and table name.
+- `@InitDeltaIntervalInSecond`: Optional opt-in interleaved delta interval in seconds between initialization batches. Defaults to `0` (disabled; serialized init then delta) for new configs; when `null` on an update, preserves the existing value without triggering re-initialization.
 
 ## Results and side effects
 

@@ -13,14 +13,16 @@ create or alter procedure z.usp_UpdateSyncProgress
 	@SourceSessionID int = null,
 	@TargetSessionID int = null,
 	@HostName nvarchar(128) = null,
-	@IsInitializationCompleted bit = null
+	@IsInitializationCompleted bit = null,
+	@SaveParameters bit = 0
 )
 as
 begin
 	set nocount, xact_abort on;
 
 	declare	@UpdatedAt datetime2(7) = sysdatetime(),
-			@Succeeded bit = iif(@EndDate is not null and @Error is null, 1, 0);
+			@Succeeded bit = iif(@EndDate is not null and @Error is null, 1, 0),
+			@PersistParameters bit = iif((@EndDate is not null or @SaveParameters = 1) and @Error is null, 1, 0);
 
 	if not exists (select 1 from z.SyncProgress where ConfigID = @ConfigID)
 		insert into z.SyncProgress (ConfigID, StartDate, HostName, ApplicationName, LoginName)
@@ -40,12 +42,12 @@ begin
 				ApplicationName = app_name(),
 				LoginName = system_user
 		where ConfigID = @ConfigID;
-		if @EndDate is null and @Error is null and @BatchCount is null and @TotalRows is null and @IsInitializationCompleted is null
+		if @EndDate is null and @Error is null and @BatchCount is null and @TotalRows is null and @IsInitializationCompleted is null and @SaveParameters = 0
 			return;
 	end;
 
 	-- Built-in watermark filters can return an empty upper bound; preserve their checkpoint after the copy.
-	if @Succeeded = 1
+	if @PersistParameters = 1
 	begin
 		declare @FilterName nvarchar(128);
 		select @FilterName = f.Name
@@ -60,10 +62,10 @@ begin
 	end;
 
 	update z.SyncProgress
-		set Param3 = case when @Succeeded = 1 then @Param3 else Param3 end,
-			Param4 = case when @Succeeded = 1 then @Param4 else Param4 end,
-			Param5 = case when @Succeeded = 1 then @Param5 else Param5 end,
-			Param6 = case when @Succeeded = 1 then @Param6 else Param6 end,
+		set Param3 = case when @PersistParameters = 1 then @Param3 else Param3 end,
+			Param4 = case when @PersistParameters = 1 then @Param4 else Param4 end,
+			Param5 = case when @PersistParameters = 1 then @Param5 else Param5 end,
+			Param6 = case when @PersistParameters = 1 then @Param6 else Param6 end,
 			IsInitializationCompleted = case
 				when @Succeeded = 1 and @IsInitializationCompleted is not null then @IsInitializationCompleted
 				else IsInitializationCompleted
