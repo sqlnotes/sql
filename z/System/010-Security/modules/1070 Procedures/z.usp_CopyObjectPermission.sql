@@ -255,6 +255,7 @@ insert into #ObjPermissions(
 					+ case StateDesc
 						when 'GRANT_WITH_GRANT_OPTION' then N' with grant option'
 						when 'REVOKE' then N' cascade'
+						when 'DENY' then N' cascade'
 						else N''
 					end
 					+ iif(IsOwnerGrant = 0 and GrantorPrincipalID <> @NewTargetEffectiveOwnerID and GrantorName is not null, N' as ' + quotename(GrantorName), N'')
@@ -431,7 +432,7 @@ insert into #ObjPermissions(
 						when MergedState = N'GRANT_WITH_GRANT_OPTION' then N' with grant option'
 						when MergedState = N'CLEAR_REVOKE' and ObjMergedState = N'GRANT_WITH_GRANT_OPTION' then N' with grant option'
 						when MergedState = N'REVOKE' then N' cascade'
-						when MergedState = N'DENY' and @WillChangeOwnership = 0 and TargetState = N'GRANT_WITH_GRANT_OPTION' then N' cascade'
+						when MergedState = N'DENY' then N' cascade'
 						else N''
 					end
 					+ iif(EffectiveGrantorID > 0 and EffectiveGrantorName is not null, N' as ' + quotename(EffectiveGrantorName), N'')

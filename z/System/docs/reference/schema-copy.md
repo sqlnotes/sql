@@ -10,10 +10,11 @@ Use `z.usp_CopyTableSchema` to create an empty table with the columns, supported
 
 ## Inputs
 
-Supply `@FullSourceTableName` and `@FullTargetTableName` as schema-qualified names in the current database, for example `dbo.Source` and `dbo.Archive`. The [declaration](procedures.md#zusp_copytableschema) lists exact types and defaults.
+Supply `@FullSourceTableName` and `@FullTargetTableName` as one- or two-part names (`@FullTargetTableName` requires a two-part `<schema>.<table>` name) inside the target database selected by `@DatabaseName` (for example `dbo.Source` and `dbo.Archive`). The [declaration](procedures.md#zusp_copytableschema) lists exact types and defaults.
 
 | Parameter or group | How to use it |
 | --- | --- |
+| `@DatabaseName` | Target database on the same SQL Server instance (unquoted or bracketed, including 128-character bracketed names; bracketed names resolve by unquoted name first). Only `null` defaults to the current database; empty or whitespace strings fail validation. The target database does not need Schema Z installed. |
 | `@PartitionNumber` | Select the source partition whose placement and compression should be copied. Omitted or NULL means partition 1; a nonpartitioned source accepts only 1. |
 | `@ShowPlan` | Set to 1 to return ordered script rows without executing them. |
 | `@DropTargetTableIfExists` | Set to 1 only when the existing target may be dropped and replaced. The default protects it. |
@@ -36,7 +37,7 @@ exec z.usp_CopyTableSchema
 alter table dbo.Source switch partition 2 to dbo.SourceArchive;
 ```
 
-The former `z.fn_BuildQueryCopyTableSchema` is retired by System deployment. Replace script-generation calls with this procedure and `@ShowPlan = 1`. The new parameter is appended after `@PartitionNumber`; existing procedure parameters retain their positions. Replacement requires an explicit `@DropTargetTableIfExists = 1`.
+The former `z.fn_BuildQueryCopyTableSchema` is retired by System deployment. Replace script-generation calls with this procedure and `@ShowPlan = 1`. `@ShowPlan` and `@DatabaseName` are appended after `@PartitionNumber`; existing earlier parameters retain their positions. Replacement requires an explicit `@DropTargetTableIfExists = 1`.
 
 ## Effects, permissions and transactions
 
