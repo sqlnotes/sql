@@ -2,17 +2,161 @@
 
 [System documentation](../../docs/readme.md)
 
-Swap provides both standalone atomic table-swap procedures (`z.usp_SwapTable` and `z.usp_SwapTables`) and a Sync-backed online rebuild and swap workflow (`z.usp_SwapTablePrepare`, `z.usp_SwapTableSync`, `z.usp_SwapTableCutover`, and `z.usp_SwapTableCleanup`) that minimizes downtime while rebuilding tables, changing filegroups or partition schemes, or applying data compression. Copy object permissions and explicit ownership onto manually prepared replacement tables with [`z.usp_CopyObjectPermission`](../../010-Security/docs/reference/z.usp_CopyObjectPermission.md); the online `Cutover` procedure performs that copy automatically right before swapping.
+Swap provides standalone atomic table-swap procedures (`z.usp_SwapTable` and `z.usp_SwapTables`), a Sync-backed online table rebuild and move workflow (`z.usp_MoveTablePrepare`, `z.usp_MoveTableSync`, `z.usp_MoveTableCutover`, and `z.usp_MoveTableCleanup`), and a filegroup-level migration wrapper (`z.usp_MoveFileGroupPrepare`, `z.usp_MoveFileGroupSync`, `z.usp_MoveFileGroupCutover`, and `z.usp_MoveFileGroupCleanup`) that minimizes downtime while rebuilding tables, changing filegroups or partition schemes, or applying data compression. Copy object permissions and explicit ownership onto manually prepared replacement tables with [`z.usp_CopyObjectPermission`](../../010-Security/docs/reference/z.usp_CopyObjectPermission.md); the online `Cutover` procedures perform that copy automatically right before swapping.
 
-## Online Rebuild & Swap Workflow
+## Online Filegroup Migration Workflow (`z.usp_MoveFileGroup*`)
+
+Use the four-step filegroup wrapper to move all supported single-filegroup non-partitioned and partitioned user tables from `@SourceFileGroup` to `@TargetFileGroup` under a single `z.SyncPublication`, delegating table preparation, single-threaded sync, atomic `ALL`-table cutover, and cleanup to `z.usp_MoveTable*`:
+
+1. Enable database-level Change Tracking once on the target database (`ALTER DATABASE ... SET CHANGE_TRACKING = ON`).
+2. Preview with [`z.usp_MoveFileGroupPrepare`](#zusp_movefilegroupprepare) (`@ShowPlan = 1`) to inspect every non-system object on `@SourceFileGroup` (eligible tables, single-filegroup partitioned tables, unsupported objects, and warnings). Then run `z.usp_MoveFileGroupPrepare` (typically outside a transaction so enabling table-level Change Tracking only holds brief per-table `Sch-M` locks and an interrupted run can be resumed cleanly; callers may still wrap it in an outer transaction when all-or-nothing rollback is desired). Unsupported objects are skipped without blocking and can optionally be recorded in `z.SyncPublication.Description` via `@RecordUnsupported = 1` (system objects are never supported and never written to `Description`). Tables are registered in descending `RowCount` order (`RowCount desc, SchemaName, ObjectName`) so the largest tables sync first.
+3. Call [`z.usp_MoveFileGroupSync`](#zusp_movefilegroupsync) outside any transaction (single-threaded, once for initial load and repeatedly as needed) to synchronize all prepared tables.
+4. Preview with [`z.usp_MoveFileGroupCutover`](#zusp_movefilegroupcutover) (`@ShowPlan = 1`) and execute the atomic `ALL`-table cutover inside a caller transaction. If concurrent sessions may block `TABLOCKX`, callers may optionally run [`z.usp_RemoveBlocker`](../../docs/reference/remove-blocker.md) right before `BEGIN TRAN` in the same batch.
+5. Call [`z.usp_MoveFileGroupCleanup`](#zusp_movefilegroupcleanup) inside a caller transaction to cancel an unswapped campaign (dropping shadow tables, `_Interface` views, and cloned target partition schemes) or drop retained post-cutover backup tables and now-unused source partition schemes (`@DropBackupTable = 1`). Run `z.usp_MoveFileGroupPrepare @ShowPlan = 1` afterward to verify remaining objects on `@SourceFileGroup`. Note that `Cleanup` never disables Change Tracking (disable table-level Change Tracking manually afterward if no longer needed), and if `@SourceFileGroup` is the database's `DEFAULT` filegroup (`SourceFileGroupIsDefault`), switch the default filegroup to `@TargetFileGroup` and handle system objects such as `dbo.MSchange_tracking_history` manually before removing `@SourceFileGroup`.
+
+### Filegroup Migration Quick Start
+
+```sql
+declare @PubID int, @BackupTables nvarchar(max);
+
+-- 1. Inspect eligible and unsupported non-system objects on FG_Old
+exec z.usp_MoveFileGroupPrepare
+	@SourceFileGroup = N'FG_Old',
+	@TargetFileGroup = N'FG_New',
+	@DatabaseName = N'AppDB',
+	@ShowPlan = 1;
+
+-- 2. Prepare campaign (no outer transaction required; unsupported objects are skipped)
+exec z.usp_MoveFileGroupPrepare
+	@SourceFileGroup = N'FG_Old',
+	@TargetFileGroup = N'FG_New',
+	@PublicationName = N'MoveAppDB_OldToNew',
+	@PublicationID = @PubID output,
+	@RecordUnsupported = 1,
+	@DatabaseName = N'AppDB';
+
+-- 3. Initial load + incremental catch-up ticks (single-threaded, @@trancount = 0)
+exec z.usp_MoveFileGroupSync @PublicationID = @PubID, @RaiseError = 1;
+exec z.usp_MoveFileGroupSync @PublicationID = @PubID, @RaiseError = 1;
+
+-- 4. Atomic ALL-table cutover (caller transaction required when @ShowPlan = 0)
+-- Optional: run `exec z.usp_RemoveBlocker;` right before `begin tran;` in the same batch
+-- to terminate user sessions blocking TABLOCKX (requires SQL Agent).
+begin try
+	begin tran;
+	exec z.usp_MoveFileGroupCutover
+		@PublicationID = @PubID,
+		@BackupTables = @BackupTables output,
+		@DropBackupTable = 0,
+		@WithCheck = 1;
+	commit;
+end try
+begin catch
+	if @@trancount > 0 rollback;
+	throw;
+end catch;
+
+-- 5. Later, drop retained backup tables and unused source partition schemes
+begin try
+	begin tran;
+	exec z.usp_MoveFileGroupCleanup
+		@PublicationID = @PubID,
+		@DropBackupTable = 1;
+	commit;
+end try
+begin catch
+	if @@trancount > 0 rollback;
+	throw;
+end catch;
+```
+
+### Supported & Unsupported Filegroup Objects
+
+- **Supported**:
+  - Non-partitioned user tables (`is_ms_shipped = 0`) with a non-timestamp primary key, compatible with `z.usp_CopyTableSchema` and `z.usp_MoveTablePrepare`, whose base table, all indexes, and non-zero `lob_data_space_id` reside 100% on `@SourceFileGroup`.
+  - Partitioned user tables (`is_ms_shipped = 0`) with a non-timestamp primary key whose indexes are all aligned on a single partition scheme whose destination filegroups (all active partitions and any `NEXT USED` slots) reside 100% on `@SourceFileGroup`. Each such scheme is cloned on its existing partition function onto `@TargetFileGroup` (preserving per-partition compression when `@DataCompression` is `null`); partition scheme names are not swapped back to the old scheme names.
+- **Not supported (skipped without blocking, reported in `@ShowPlan = 1`, optionally recorded in `z.SyncPublication.Description` via `@RecordUnsupported = 1`)**:
+  - Mixed-filegroup non-partitioned tables (any index or non-zero `lob_data_space_id` on another filegroup, including standalone nonclustered indexes or stranded LOBs on `@SourceFileGroup`).
+  - Multi-filegroup partition schemes and partitioned tables whose partition scheme maps any partition or `NEXT USED` slot to another filegroup, or partitioned tables with unaligned indexes.
+  - Tables without a primary key (`NoPrimaryKey`).
+  - Indexed views (`IndexedView`) and tables referenced by `WITH SCHEMABINDING` views, indexed views, or functions (`SchemaBoundDependency`).
+  - Empty partition schemes (`EmptyPartitionScheme`), tables with features rejected by `z.usp_CopyTableSchema` or `z.usp_SwapTable`, tables with an active prepared move in another publication (`ActiveMoveExists`), and Schema Z's own `z.*` tables when targeting the host database (`SchemaZHostTable`).
+- **System objects**: `is_ms_shipped = 1`, internal tables, Service Broker queues, and system schemas (`sys`, `INFORMATION_SCHEMA`) are never supported, never moved, and never written to `z.SyncPublication.Description`.
+
+## `z.usp_MoveFileGroupPrepare`
+
+Source: [z.usp_MoveFileGroupPrepare.sql](../modules/1070%20Procedures/z.usp_MoveFileGroupPrepare.sql)
+
+Inspects `@SourceFileGroup` and prepares a `MoveFileGroup` `z.SyncPublication` containing cloned single-filegroup partition schemes and `z.usp_MoveTablePrepare` configs for every supported table.
+
+### Parameters
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `@SourceFileGroup` | `nvarchar(128)` | *(required)* | Existing writable `ROWS` filegroup to evacuate. |
+| `@TargetFileGroup` | `nvarchar(128)` | *(required)* | Existing writable `ROWS` filegroup (distinct from `@SourceFileGroup`) receiving the moved tables. |
+| `@PublicationName` | `nvarchar(128)` | `null` | Optional `z.SyncPublication.Name` for the campaign (auto-generated when both `@PublicationName` and `@PublicationID` are `null`). |
+| `@PublicationID` | `int` `output` | `null` | Existing or newly created `z.SyncPublication.PublicationID`. |
+| `@DataCompression` | `varchar(20)` | `null` | Optional compression override (`NONE`, `ROW`, `PAGE`, `COLUMNSTORE`, `COLUMNSTORE_ARCHIVE`) passed to `z.usp_MoveTablePrepare`. When `null`, preserves existing compression (including per-partition compression on partitioned tables). |
+| `@BatchSize` | `int` | `1500` | Passed to `z.usp_MoveTablePrepare`. |
+| `@InitDeltaIntervalInSecond` | `int` | `0` | Passed to `z.usp_MoveTablePrepare`. |
+| `@SourceTransactionIsolationLevel` | `varchar(32)` | `'read committed'` | Passed to `z.usp_MoveTablePrepare` (`'read uncommitted'` is rejected). |
+| `@RecordUnsupported` | `bit` | `0` | When `1`, writes non-system unsupported objects to `UnsupportedObjects` inside `z.SyncPublication.Description` JSON. System objects are never written. |
+| `@DatabaseName` | `nvarchar(max)` | `null` | Target database on the same SQL Server instance (`null` defaults to current database). |
+| `@ShowPlan` | `bit` | `0` | When `1`, runs read-only without requiring a transaction and returns discovered non-system objects (`ObjectClass`, `SchemaName`, `ObjectName`, `PartitionSchemeName`, `Action`, `TargetPlacement`, `RowCount`, `Reason`, `Warning`). Informational `Warning` flags include `DBChangeTrackingDisabled`, `PreExistingTableChangeTracking`, `SourceFileGroupIsDefault` (switch `DEFAULT` to `@TargetFileGroup` and handle system tables like `dbo.MSchange_tracking_history` manually if decommissioning `@SourceFileGroup`), and `DatabaseDdlTriggerEnabled` (enabled database-level DDL triggers fire on every DDL statement during prepare, cutover, and cleanup and can significantly slow large campaigns unless temporarily disabled). |
+
+Tables are prepared and registered in descending `RowCount` order (`RowCount desc, SchemaName, ObjectName`) so the largest tables sync first. `z.usp_MoveFileGroupPrepare` has no internal transaction control and does not require a caller transaction: running without an outer transaction keeps `ALTER TABLE ... ENABLE CHANGE_TRACKING` `Sch-M` locks brief per table and allows resuming a partially completed run by re-running `z.usp_MoveFileGroupPrepare` with the same `@PublicationID` or `@PublicationName` (campaign metadata and cloned partition schemes are persisted before the per-table loop). If an error occurs while running outside a transaction, already-created objects (such as cloned schemes, publication metadata, or earlier shadow tables) remain in place and can be resumed or cleaned up with `z.usp_MoveFileGroupCleanup`.
+
+## `z.usp_MoveFileGroupSync`
+
+Source: [z.usp_MoveFileGroupSync.sql](../modules/1070%20Procedures/z.usp_MoveFileGroupSync.sql)
+
+Validates a `MoveFileGroup` publication and runs single-threaded synchronization via `z.usp_MoveTableSync` outside any caller transaction (`@@trancount = 0`).
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `@PublicationID` | `int` | `null` | Target `MoveFileGroup` publication ID. |
+| `@PublicationName` | `nvarchar(128)` | `null` | Target `MoveFileGroup` publication name. |
+| `@RaiseError` | `bit` | `0` | Passed to `z.usp_MoveTableSync`. |
+
+## `z.usp_MoveFileGroupCutover`
+
+Source: [z.usp_MoveFileGroupCutover.sql](../modules/1070%20Procedures/z.usp_MoveFileGroupCutover.sql)
+
+Performs atomic `ALL`-table lossless cutover for a `MoveFileGroup` publication inside a caller-initiated transaction via `z.usp_MoveTableCutover`, and when `@DropBackupTable = 1`, drops cloned source partition schemes that no longer have referencing indexes.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `@PublicationID` | `int` | `null` | Target `MoveFileGroup` publication ID. |
+| `@PublicationName` | `nvarchar(128)` | `null` | Target `MoveFileGroup` publication name. |
+| `@BackupTables` | `nvarchar(max)` `output` | `null` | JSON array of swapped tables and resolved backup table names returned by `z.usp_MoveTableCutover`. |
+| `@DropBackupTable` | `bit` | `0` | Passed to `z.usp_MoveTableCutover`. When `1`, also drops unused source partition schemes in the same transaction. |
+| `@WithCheck` | `bit` | `1` | Passed to `z.usp_MoveTableCutover`. |
+| `@FinalSyncIterations` | `int` | `3` | Passed to `z.usp_MoveTableCutover`. |
+| `@ShowPlan` | `bit` | `0` | When `1`, previews the combined cutover and partition-scheme drop plan without locking or mutating state. |
+
+## `z.usp_MoveFileGroupCleanup`
+
+Source: [z.usp_MoveFileGroupCleanup.sql](../modules/1070%20Procedures/z.usp_MoveFileGroupCleanup.sql)
+
+Cleans up a `MoveFileGroup` publication inside a caller-initiated transaction via `z.usp_MoveTableCleanup`, dropping unused cloned target partition schemes on cancel or unused source partition schemes on post-swap `@DropBackupTable = 1`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `@PublicationID` | `int` | `null` | Target `MoveFileGroup` publication ID. |
+| `@PublicationName` | `nvarchar(128)` | `null` | Target `MoveFileGroup` publication name. |
+| `@DropBackupTable` | `bit` | `0` | Passed to `z.usp_MoveTableCleanup`. When `1` after cutover, drops retained backup tables and any now-unused source partition schemes. |
+| `@ShowPlan` | `bit` | `0` | When `1`, previews the combined cleanup and partition-scheme drop plan without locking or mutating state. |
+
+## Online Table Rebuild & Move Workflow (`z.usp_MoveTable*`)
 
 Use the four-step Change Tracking workflow when live writes must continue while a replacement table is created, seeded with indexes in place, and kept caught up before a brief locked cutover:
 
 1. Enable database-level Change Tracking once on the target database (`ALTER DATABASE ... SET CHANGE_TRACKING = ON`).
-2. Call [`z.usp_SwapTablePrepare`](#zusp_swaptableprepare) inside a caller transaction for each table in a named publication campaign (`z.SyncPublication`). It creates the replacement table with all indexes via [`z.usp_CopyTableSchema`](../../docs/reference/schema-copy.md), enables table-level Change Tracking, deploys the temporary Sync `_Interface` view and trigger, and seeds [`020-Sync`](../../020-Sync/docs/readme.md) metadata (`z.SyncProgress.Param5 = 'Prepared'`).
-3. Call [`z.usp_SwapTableSync`](#zusp_swaptablesync) outside any transaction (once for initial load, and repeatedly as needed on a schedule) to copy rows and incremental changes online.
-4. Preview with [`z.usp_SwapTableCutover`](#zusp_swaptablecutover) (`@ShowPlan = 1`) and execute the lossless cutover inside a caller transaction: it waits for in-flight Sync ticks on transaction-scoped Sync semaphores, drains remaining online changes, takes deterministic `object_id`-ordered `TABLOCKX, HOLDLOCK` locks, runs one final guaranteed delta pass, copies permissions and ownership, swaps the table(s), drops temporary `_Interface` views, and marks the config(s) `'Swapped'`.
-5. Call [`z.usp_SwapTableCleanup`](#zusp_swaptablecleanup) inside a caller transaction either to cancel an unswapped preparation (dropping temporary views/shadow tables and marking `'Cancelled'`) or to drop retained post-cutover backup tables (`@DropBackupTable = 1`) and disable the publication.
+2. Call [`z.usp_MoveTablePrepare`](#zusp_movetableprepare) for each table in a named publication campaign (`z.SyncPublication`). It creates the replacement table with all indexes via [`z.usp_CopyTableSchema`](../../docs/reference/schema-copy.md), enables table-level Change Tracking if not already enabled, deploys the temporary Sync `_Interface` view and trigger, and seeds [`020-Sync`](../../020-Sync/docs/readme.md) metadata (`z.SyncProgress.Param5 = 'Prepared'`).
+3. Call [`z.usp_MoveTableSync`](#zusp_movetablesync) outside any transaction (once for initial load, and repeatedly as needed on a schedule) to copy rows and incremental changes online.
+4. Preview with [`z.usp_MoveTableCutover`](#zusp_movetablecutover) (`@ShowPlan = 1`) and execute the lossless cutover inside a caller transaction: it waits for in-flight Sync ticks on transaction-scoped Sync semaphores, drains remaining online changes, takes deterministic `object_id`-ordered `TABLOCKX, HOLDLOCK` locks, runs one final guaranteed delta pass, copies permissions and ownership, swaps the table(s), drops temporary `_Interface` views, and marks the config(s) `'Swapped'`.
+5. Call [`z.usp_MoveTableCleanup`](#zusp_movetablecleanup) inside a caller transaction either to cancel an unswapped preparation (dropping temporary views/shadow tables and marking `'Cancelled'`) or to drop retained post-cutover backup tables (`@DropBackupTable = 1`) and disable the publication.
 
 ### Online Workflow Quick Start
 
@@ -22,33 +166,25 @@ Use the four-step Change Tracking workflow when live writes must continue while 
 
 declare @PubID int, @ConfigID int, @Replacement nvarchar(max), @BackupTables nvarchar(max);
 
--- 1. Prepare replacement table on FG_Swap with PAGE compression (caller transaction required)
-begin try
-	begin tran;
-	exec z.usp_SwapTablePrepare
-		@PublicationName = N'RebuildOrders',
-		@PublicationID = @PubID output,
-		@TableName = N'dbo.Orders',
-		@Replacement = @Replacement output,
-		@FileGroupOrPartitionScheme = N'FG_Swap',
-		@DataCompression = 'PAGE',
-		@DatabaseName = N'AppDB',
-		@ConfigID = @ConfigID output;
-	commit;
-end try
-begin catch
-	if @@trancount > 0 rollback;
-	throw;
-end catch;
+-- 1. Prepare replacement table on FG_Swap with PAGE compression (outer transaction optional)
+exec z.usp_MoveTablePrepare
+	@PublicationName = N'RebuildOrders',
+	@PublicationID = @PubID output,
+	@TableName = N'dbo.Orders',
+	@Replacement = @Replacement output,
+	@FileGroupOrPartitionScheme = N'FG_Swap',
+	@DataCompression = 'PAGE',
+	@DatabaseName = N'AppDB',
+	@ConfigID = @ConfigID output;
 
 -- 2. Initial load + incremental catch-up ticks (must run with @@trancount = 0)
-exec z.usp_SwapTableSync @PublicationID = @PubID, @RaiseError = 1;
-exec z.usp_SwapTableSync @PublicationID = @PubID, @RaiseError = 1;
+exec z.usp_MoveTableSync @PublicationID = @PubID, @RaiseError = 1;
+exec z.usp_MoveTableSync @PublicationID = @PubID, @RaiseError = 1;
 
 -- 3. Lossless cutover (caller transaction required when @ShowPlan = 0)
 begin try
 	begin tran;
-	exec z.usp_SwapTableCutover
+	exec z.usp_MoveTableCutover
 		@PublicationID = @PubID,
 		@BackupTables = @BackupTables output,
 		@DropBackupTable = 0,
@@ -65,7 +201,7 @@ select @BackupTables BackupTables;
 -- 4. Later, drop retained backup table(s) and disable the swap publication
 begin try
 	begin tran;
-	exec z.usp_SwapTableCleanup
+	exec z.usp_MoveTableCleanup
 		@PublicationID = @PubID,
 		@DropBackupTable = 1;
 	commit;
@@ -78,13 +214,13 @@ end catch;
 
 ### Shared State, Locking & Transaction Rules
 
-- **Metadata reuse (`020-Sync`)**: Swap campaigns reuse `z.SyncPublication`, `z.SyncConnection`, `z.SyncConfig`, `z.SyncProgress`, and `z.SyncHistory` with no extra metadata tables. `z.SyncPublication.SourceTransactionIsolationLevel` must not be `'read uncommitted'` (default `'read committed'`; `'snapshot'` and stronger isolation levels are supported). `z.SyncConfig` stores the quoted source table in `Param1`, quoted replacement shadow table in `Param2`, and quoted `_Interface` view in `TargetObject`. `z.SyncProgress` tracks Change Tracking watermarks in `Param3`/`Param4`, lifecycle state in `Param5` (`'Prepared'` → `'Swapped'` or `'Cancelled'`), and the resolved backup table name in `Param6` (when `@DropBackupTable = 0`).
-- **Transaction ownership**: `z.usp_SwapTablePrepare`, `z.usp_SwapTableCutover` (`@ShowPlan = 0`), and `z.usp_SwapTableCleanup` (`@ShowPlan = 0`) require an active caller-initiated transaction (`@@trancount > 0`), set `SET XACT_ABORT ON`, use an internal `SAVE TRANSACTION` (`if xact_state() = 1 rollback tran <savepoint>; throw;` in `CATCH`), and never open, commit, or roll back the outer transaction. `z.usp_SwapTableSync` rejects active transactions (`@@trancount > 0`), matching `z.usp_SyncOne`.
-- **Locking & semaphores**: None of the swap procedures accept lock-timeout parameters or modify `SET LOCK_TIMEOUT`; table locks respect the caller session's `LOCK_TIMEOUT`. `z.usp_SwapTableSync` uses Sync's non-blocking `@LockTimeout = 0` session semaphore to skip busy configs, while `z.usp_SwapTableCutover` and `z.usp_SwapTableCleanup` acquire transaction-scoped Sync semaphores (`z.Sync:<ConfigID>`, `@LockTimeout = -1`) in deterministic `ConfigID` order to wait for in-flight Sync ticks to finish.
+- **Metadata reuse (`020-Sync`)**: Swap and filegroup move campaigns reuse `z.SyncPublication`, `z.SyncConnection`, `z.SyncConfig`, `z.SyncProgress`, and `z.SyncHistory` with no extra metadata tables. `z.SyncPublication.SourceTransactionIsolationLevel` must not be `'read uncommitted'` (default `'read committed'`; `'snapshot'` and stronger isolation levels are supported). `z.SyncConfig` stores the quoted source table in `Param1`, quoted replacement shadow table in `Param2`, and quoted `_Interface` view in `TargetObject`. `z.SyncProgress` tracks Change Tracking watermarks in `Param3`/`Param4`, lifecycle state in `Param5` (`'Prepared'` → `'Swapped'` or `'Cancelled'`), and the resolved backup table name in `Param6` (when `@DropBackupTable = 0`). `MoveFileGroup` campaigns store JSON campaign metadata (`Kind`, `SourceFileGroup`, `TargetFileGroup`, `PartitionSchemes`, and optionally `UnsupportedObjects`) in `z.SyncPublication.Description`.
+- **Transaction ownership**: `z.usp_MoveTablePrepare` and `z.usp_MoveFileGroupPrepare` have no internal transaction control and do not require an active caller transaction; callers may run them outside a transaction (recommended for multi-table campaigns so `ALTER TABLE ... ENABLE CHANGE_TRACKING` `Sch-M` locks are released per table and interrupted runs can resume cleanly) or wrap them in an outer transaction when all-or-nothing rollback is desired. `z.usp_MoveTableCutover` (`@ShowPlan = 0`), `z.usp_MoveTableCleanup` (`@ShowPlan = 0`), and their `z.usp_MoveFileGroup*` wrappers require an active caller-initiated transaction (`@@trancount > 0`), set `SET XACT_ABORT ON`, use an internal `SAVE TRANSACTION` (`if xact_state() = 1 rollback tran <savepoint>; throw;` in `CATCH`), and never open, commit, or roll back the outer transaction. `z.usp_MoveTableSync` and `z.usp_MoveFileGroupSync` reject active transactions (`@@trancount > 0`), matching `z.usp_SyncOne`.
+- **Locking & semaphores**: None of the swap or move procedures accept lock-timeout parameters or modify `SET LOCK_TIMEOUT`; table locks respect the caller session's `LOCK_TIMEOUT`. If concurrent sessions may block `TABLOCKX` during `Cutover`, callers may optionally invoke [`z.usp_RemoveBlocker`](../../docs/reference/remove-blocker.md) right before `BEGIN TRAN` in the same batch (requires SQL Agent and terminates blocking user sessions, rolling back their open work). `z.usp_MoveTableSync` uses Sync's non-blocking `@LockTimeout = 0` session semaphore to skip busy configs, while `z.usp_MoveTableCutover` and `z.usp_MoveTableCleanup` acquire transaction-scoped Sync semaphores (`z.Sync:<ConfigID>`, `@LockTimeout = -1`) in deterministic `ConfigID` order to wait for in-flight Sync ticks to finish.
 
-## `z.usp_SwapTablePrepare`
+## `z.usp_MoveTablePrepare`
 
-Source: [z.usp_SwapTablePrepare.sql](../modules/1070%20Procedures/z.usp_SwapTablePrepare.sql)
+Source: [z.usp_MoveTablePrepare.sql](../modules/1070%20Procedures/z.usp_MoveTablePrepare.sql)
 
 Creates or reuses a swap `z.SyncPublication`, registers or reuses a same-instance `z.SyncConnection` when `@DatabaseName` differs from the current database, creates `@Replacement` upfront with all indexes via `z.usp_CopyTableSchema`, enables table-level Change Tracking on the source table, deploys only the temporary `_Interface` view and `INSTEAD OF INSERT` trigger, inserts the `ChangeTracking` `z.SyncConfig`, and seeds `z.SyncProgress` with `Param5 = N'Prepared'`.
 
@@ -100,21 +236,22 @@ Creates or reuses a swap `z.SyncPublication`, registers or reuses a same-instanc
 | `@DataCompression` | `varchar(20)` | `null` | Passed to `z.usp_CopyTableSchema` (`NONE`, `ROW`, `PAGE`, `COLUMNSTORE`, `COLUMNSTORE_ARCHIVE`). |
 | `@BatchSize` | `int` | `1500` | Sync batch size (`> 0` for API cursor pagination; `0` for direct unpaginated copy). |
 | `@InitDeltaIntervalInSecond` | `int` | `0` | Optional interleaved delta interval in seconds during initial load (`0` disables interleaving). |
-| `@SourceTransactionIsolationLevel` | `varchar(32)` | `'read committed'` | Isolation level applied during `z.usp_SwapTableSync` (`'read committed'`, `'repeatable read'`, `'snapshot'`, or `'serializable'`; `'read uncommitted'` is rejected). |
+| `@SourceTransactionIsolationLevel` | `varchar(32)` | `'read committed'` | Isolation level applied during `z.usp_MoveTableSync` (`'read committed'`, `'repeatable read'`, `'snapshot'`, or `'serializable'`; `'read uncommitted'` is rejected). |
 | `@DatabaseName` | `nvarchar(max)` | `null` | Target database on the same SQL Server instance (`null` defaults to current database; bracketed-first resolution matching `z.usp_SwapTable`). |
 | `@ConfigID` | `int` `output` | `null` | Newly created `z.SyncConfig.ConfigID`. |
 
 ### Behavior & Prerequisites
 
-- Requires an active caller transaction (`@@trancount > 0`) and has no `@ShowPlan` parameter.
-- Database-level Change Tracking must already be enabled on `@DatabaseName`; table-level Change Tracking is enabled inside the caller transaction (or left untouched if already enabled), letting SQL Server raise its native error if database-level Change Tracking is disabled.
-- Does not copy permissions or ownership during preparation (deferred to `z.usp_SwapTableCutover` right before swapping).
+- Has no internal transaction control and does not require a caller transaction (and has no `@ShowPlan` parameter). Callers may wrap it in an outer transaction for all-or-nothing rollback or execute it outside a transaction so `ALTER TABLE ... ENABLE CHANGE_TRACKING` only holds a brief `Sch-M` lock on that table (running outside a transaction may leave partial objects such as a shadow table or publication if a later step fails).
+- Database-level Change Tracking must already be enabled on `@DatabaseName`; if table-level Change Tracking is not already enabled on `@TableName`, `z.usp_MoveTablePrepare` enables it (briefly acquiring a `Sch-M` lock on `@TableName`), letting SQL Server raise its native error if database-level Change Tracking is disabled. `z.usp_MoveTableCleanup` does not disable Change Tracking afterward; disable it manually if no longer needed.
+- Does not copy permissions or ownership during preparation (deferred to `z.usp_MoveTableCutover` right before swapping).
 - Rejects preparing a second concurrent active `'Prepared'` swap on the same source table in the same database.
-- The generated `TRI_<Replacement>_Interface` trigger leaves non-PK unique-key conflict pre-delete statements commented out by default (matching `020-Sync`). If live traffic transfers secondary unique-key values between primary keys during an active swap, review and uncomment that conflict-delete block in `TRI_<Replacement>_Interface` after `z.usp_SwapTablePrepare` and before running `z.usp_SwapTableSync` (filtered unique indexes are not included in that commented block).
+- Source tables must not already contain a column named `__$IsDeleted` (reserved as the delete-marker column in generated Sync `_Interface` views and triggers).
+- The generated `TRI_<Replacement>_Interface` trigger leaves non-PK unique-key conflict pre-delete statements commented out by default (matching `020-Sync`). If live traffic transfers secondary unique-key values between primary keys during an active swap, review and uncomment that conflict-delete block in `TRI_<Replacement>_Interface` after `z.usp_MoveTablePrepare` and before running `z.usp_MoveTableSync` (filtered unique indexes are not included in that commented block).
 
-## `z.usp_SwapTableSync`
+## `z.usp_MoveTableSync`
 
-Source: [z.usp_SwapTableSync.sql](../modules/1070%20Procedures/z.usp_SwapTableSync.sql)
+Source: [z.usp_MoveTableSync.sql](../modules/1070%20Procedures/z.usp_MoveTableSync.sql)
 
 Iterates sequentially over active `'Prepared'` configs matching the selector (`@PublicationID`, `@PublicationName`, `@TableName`, or `@ConfigID`) and calls `z.usp_SyncOne`.
 
@@ -133,11 +270,11 @@ Iterates sequentially over active `'Prepared'` configs matching the selector (`@
 - Rejects active caller transactions (`@@trancount > 0`), matching `z.usp_SyncOne`.
 - Busy configs held by another Sync session are skipped cleanly via `z.usp_SyncOne`'s non-blocking `@LockTimeout = 0` semaphore.
 - If the publication or config exists but has no remaining active `'Prepared'` configs, returns cleanly without error.
-- Keeping Change Tracking retention from expiring (and avoiding disabling Change Tracking or truncating source tables during an active swap) is the caller's responsibility; `z.usp_SwapTableSync` delegates directly to `z.usp_SyncOne` (whose `ChangeTracking` filter clamps an expired watermark upward). Configure adequate Change Tracking retention and set `@InitDeltaIntervalInSecond > 0` in `z.usp_SwapTablePrepare` for long initial loads.
+- Keeping Change Tracking retention from expiring (and avoiding disabling Change Tracking or truncating source tables during an active swap) is the caller's responsibility; `z.usp_MoveTableSync` delegates directly to `z.usp_SyncOne` (whose `ChangeTracking` filter clamps an expired watermark upward). Configure adequate Change Tracking retention and set `@InitDeltaIntervalInSecond > 0` in `z.usp_MoveTablePrepare` for long initial loads.
 
-## `z.usp_SwapTableCutover`
+## `z.usp_MoveTableCutover`
 
-Source: [z.usp_SwapTableCutover.sql](../modules/1070%20Procedures/z.usp_SwapTableCutover.sql)
+Source: [z.usp_MoveTableCutover.sql](../modules/1070%20Procedures/z.usp_MoveTableCutover.sql)
 
 Performs lossless online cutover of a single prepared table or an entire multi-table swap publication inside a caller-initiated transaction.
 
@@ -159,13 +296,13 @@ Performs lossless online cutover of a single prepared table or an entire multi-t
 ### Behavior
 
 1. When `@ShowPlan = 0`, requires an active caller transaction (`@@trancount > 0`) running under `READ COMMITTED` (including RCSI), `REPEATABLE READ`, or `SERIALIZABLE` (`READ UNCOMMITTED` and `SNAPSHOT` are rejected so pre-lock online drains cannot read uncommitted rows and pinned transaction-level snapshots cannot hide rows committed before `TABLOCKX`), and validates readiness: every targeted config must have `Param5 = 'Prepared'`, `IsInitializationCompleted = 1`, `ErrorCount = 0`, `CurrentError is null`, `EndDate is not null`, and a Change Tracking watermark not older than `change_tracking_min_valid_version`.
-2. When `@ShowPlan = 0`, acquires transaction-scoped `z.Sync:<ConfigID>` semaphores (`@LockTimeout = -1`) in deterministic `ConfigID` order, re-validates settled `z.SyncProgress` state, runs up to `@FinalSyncIterations` online drain delta passes via `z.usp_SyncEvaluateFilter` + `z.usp_SyncCopy`, acquires the shared `z.usp_SwapTable` applock (`@LockTimeout = 0`) and deterministic `object_id`-ordered `TABLOCKX, HOLDLOCK` across all sources, replacements, and external FK tables, and executes one final guaranteed delta pass under those locks.
-3. Copies object/column permissions and explicit ownership onto each replacement via `z.usp_CopyObjectPermission (@ReplaceExisting = 1)`, swaps via `z.usp_SwapTable` (1 table) or `z.usp_SwapTables` (multi-table batch), drops temporary `_Interface` view(s) and their triggers, disables `z.SyncConfig` (`IsActive = 0`), updates `z.SyncProgress` (`Param5 = N'Swapped'`, `Param6`), and sets `@BackupTables`.
-4. Tables referenced by `WITH SCHEMABINDING` indexed views must have those indexed views dropped beforehand and recreated afterward inside the same caller transaction around `z.usp_SwapTableCutover`.
+2. When `@ShowPlan = 0`, acquires transaction-scoped `z.Sync:<ConfigID>` semaphores (`@LockTimeout = -1`) in deterministic `ConfigID` order, re-validates settled `z.SyncProgress` state, runs up to `@FinalSyncIterations` online drain delta passes via `z.usp_SyncOne` (skipping configs already at `change_tracking_current_version()`), acquires the shared `z.usp_SwapTable` applock (`@LockTimeout = 0`) and deterministic `object_id`-ordered `TABLOCKX, HOLDLOCK` across all sources, replacements, and external FK tables, and executes one final guaranteed delta pass via `z.usp_SyncOne` under those locks.
+3. Copies object/column permissions and explicit ownership onto each replacement that has explicit ownership or object/column permissions via `z.usp_CopyObjectPermission (@ReplaceExisting = 1)` (skipping no-op calls when neither source nor replacement has explicit ownership or `class = 1` permissions), swaps via `z.usp_SwapTable` (1 table) or `z.usp_SwapTables` (multi-table batch), drops temporary `_Interface` view(s) and their triggers, disables `z.SyncConfig` (`IsActive = 0`), updates `z.SyncProgress` (`Param5 = N'Swapped'`, `Param6`), and sets `@BackupTables`.
+4. Tables referenced by `WITH SCHEMABINDING` indexed views must have those indexed views dropped beforehand and recreated afterward inside the same caller transaction around `z.usp_MoveTableCutover`.
 
-## `z.usp_SwapTableCleanup`
+## `z.usp_MoveTableCleanup`
 
-Source: [z.usp_SwapTableCleanup.sql](../modules/1070%20Procedures/z.usp_SwapTableCleanup.sql)
+Source: [z.usp_MoveTableCleanup.sql](../modules/1070%20Procedures/z.usp_MoveTableCleanup.sql)
 
 Removes temporary Sync swap artifacts (and optionally retained post-cutover backup tables) and disables finished or cancelled Swap metadata without deleting publication/config history or disabling Change Tracking or CDC.
 
@@ -186,7 +323,7 @@ Removes temporary Sync swap artifacts (and optionally retained post-cutover back
 - Acquires transaction-scoped `z.Sync:<ConfigID>` semaphores (`@LockTimeout = -1`) in deterministic `ConfigID` order before dropping `_Interface` views/triggers, unswapped shadow tables (`Param5 = 'Prepared'`), and eligible retained backup tables (`Param5 = 'Swapped'` and `@DropBackupTable = 1`).
 - Disables targeted `z.SyncConfig` rows (`IsActive = 0`, setting `Param5 = N'Cancelled'` on unswapped configs) and disables `z.SyncPublication` (`IsActive = 0`) when targeting the whole publication or when no active configs remain.
 - Retains all `z.SyncPublication`, `z.SyncConfig`, `z.SyncProgress`, and `z.SyncHistory` rows and never disables database or table Change Tracking or CDC.
-- Because the `_Interface` view name is derived solely from the replacement table name (`<Replacement>_Interface`), avoid reusing an explicit `@Replacement` table name across campaigns if you may repeat `z.usp_SwapTableCleanup` on an older campaign (prefer auto-generated `@Replacement` names or distinct explicit names per campaign).
+- Drops `_Interface` views and shadow tables only for configs still in `Param5 = 'Prepared'`, so repeating `z.usp_MoveTableCleanup` on a `'Cancelled'` or `'Swapped'` campaign does not affect a newer campaign that reused the same explicit `@Replacement` name.
 
 ## `z.usp_SwapTable`
 
@@ -356,3 +493,4 @@ select @BackupTables BackupTables;
 - **Triggers**: Source tables with encrypted (`WITH ENCRYPTION`) or non-T-SQL (CLR) DML triggers are rejected before modifying any objects because their definitions cannot be scripted and recreated. DML triggers in non-default schemas must schema-qualify both trigger and target table names in their `CREATE TRIGGER` definition, and triggers previously renamed with `sp_rename` retain their original name inside `sys.sql_modules.definition`; both procedures verify trigger binding after recreation and roll back if a recreated trigger does not bind to the swapped table or cannot preserve its `EXECUTE AS` principal.
 - **Concurrency**: Concurrent `z.usp_SwapTable` and `z.usp_SwapTables` executions targeting the same database are mutually excluded via the shared transaction-scoped exclusive application lock (`z.usp_SwapTable`); sequential swaps within the same transaction and concurrent swaps targeting different databases are supported.
 - **Transactions**: Distributed (cross-server / MSDTC) transactions are not supported because execution uses `SAVE TRANSACTION` (single-server local and cross-database transactions are supported).
+- **Internal helpers**: `z.usp_MoveEnsurePublication` ([source](../modules/1070%20Procedures/z.usp_MoveEnsurePublication.sql)) and `z.usp_MoveFileGroupResolvePublication` ([source](../modules/1070%20Procedures/z.usp_MoveFileGroupResolvePublication.sql)) are internal helper procedures shared by the `MoveTable*` and `MoveFileGroup*` procedures to register/validate Sync connections and publications.

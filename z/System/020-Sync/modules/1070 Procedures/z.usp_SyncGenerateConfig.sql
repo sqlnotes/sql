@@ -111,7 +111,7 @@ begin
 		from #TargetDefinition
 		order by ColumnID
 		for xml path(''), type
-	).value('.', 'nvarchar(max)') + N'cast(0 as bit) ___IsDeleted___';
+	).value('.', 'nvarchar(max)') + N'cast(0 as bit) __$IsDeleted';
 
 	select @ColumnListChangeTracking = (
 		select
@@ -122,7 +122,7 @@ begin
 		from #TargetDefinition
 		order by ColumnID
 		for xml path(''), type
-	).value('.', 'nvarchar(max)') + N'cast(case when ct.sys_change_operation = ''D'' or a0.' + (select top 1 quotename(ColumnName) from #TargetDefinition where PrimaryKeyOrder > 0 order by ColumnID) + N' is null then 1 else 0 end as bit) ___IsDeleted___';
+	).value('.', 'nvarchar(max)') + N'cast(case when ct.SYS_CHANGE_OPERATION = ''D'' or a0.' + (select top 1 quotename(ColumnName) from #TargetDefinition where PrimaryKeyOrder > 0 order by ColumnID) + N' is null then 1 else 0 end as bit) __$IsDeleted';
 
 	select @ColumnListChangeDataCapture = (
 		select
@@ -133,7 +133,7 @@ begin
 		from #TargetDefinition
 		order by ColumnID
 		for xml path(''), type
-	).value('.', 'nvarchar(max)') + N'cast(case when a0.__$operation = 1 then 1 else 0 end as bit) ___IsDeleted___';
+	).value('.', 'nvarchar(max)') + N'cast(case when a0.__$operation = 1 then 1 else 0 end as bit) __$IsDeleted';
 
 	if @SyncMethod = 'RowVersion'
 	begin
@@ -146,7 +146,7 @@ begin
 				@FilteredScript = N'select ' + @ColumnListChangeTracking + N'
 from changetable(changes ' + @QuotedTableName + N', @Param3Bigint) ct
 	left outer join ' + @QuotedTableName + N' a0 on ' + stuff((select N' and a0.' + quotename(ColumnName) + N' = ct.' + quotename(ColumnName) from #TargetDefinition where PrimaryKeyOrder > 0 order by ColumnID for xml path(''), type).value('.', 'nvarchar(max)'), 1, 5, N'') + N'
-order by ct.sys_change_version, ___IsDeleted___ desc;';
+order by ct.SYS_CHANGE_VERSION, __$IsDeleted desc;';
 	end
 	else if @SyncMethod = 'ChangeDataCapture'
 	begin
@@ -154,7 +154,7 @@ order by ct.sys_change_version, ___IsDeleted___ desc;';
 				@FilteredScript = N'select ' + @ColumnListChangeDataCapture + N'
 from (select 1 HasRange where cast(@Param3 as binary(10)) <= cast(@Param4 as binary(10))) g
 	cross apply cdc.' + quotename(N'fn_cdc_get_net_changes_' + z.fn_SyncGetChangeDataCaptureInstanceName(@QuotedTableName)) + N'(cast(@Param3 as binary(10)), cast(@Param4 as binary(10)), ''all with merge'') a0
-order by a0.__$start_lsn, ___IsDeleted___ desc;';
+order by a0.__$start_lsn, __$IsDeleted desc;';
 	end
 	else if @SyncMethod = 'Snapshot'
 	begin

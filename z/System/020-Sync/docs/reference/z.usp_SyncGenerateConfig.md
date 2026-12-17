@@ -13,7 +13,7 @@ Supported `@SyncMethod` values:
 - `ChangeDataCapture`: Enables CDC via `z.usp_SyncEnableChangeDataCapture` and generates an incremental query using `cdc.fn_cdc_get_net_changes_<instance>`.
 - `Snapshot`: Uses the full-table `SELECT` for both initialization and filtered scripts.
 
-`timestamp`/`rowversion` columns and non-key computed columns are excluded from the generated `SELECT` projection, and `___IsDeleted___` is appended. The config name is computed with `z.fn_SyncGetConfigName(@PublicationID, @TargetQuotedTableName)` and its `TargetObject` is `<TargetSchema>.<TargetTable>_Interface`.
+`timestamp`/`rowversion` columns and non-key computed columns are excluded from the generated `SELECT` projection, and `__$IsDeleted` is appended. The config name is computed with `z.fn_SyncGetConfigName(@PublicationID, @TargetQuotedTableName)` and its `TargetObject` is `<TargetSchema>.<TargetTable>_Interface`.
 
 ## Parameters and defaults
 

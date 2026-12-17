@@ -2,14 +2,14 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_SwapTableSync.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_swaptablesync
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveTableSync.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_movetablesync
 
 Synchronizes prepared swap configs sequentially using z.usp_SyncOne outside any caller
 transaction, skipping busy configs via Sync's non-blocking semaphore and continuing or
 raising errors according to @RaiseError.
 */
-create or alter procedure z.usp_SwapTableSync
+create or alter procedure z.usp_MoveTableSync
 (
 	@PublicationID int = null,
 	@PublicationName nvarchar(128) = null,
@@ -21,7 +21,7 @@ as
 begin
 	set nocount, xact_abort on;
 	if @@trancount > 0
-		throw 50000, 'z.usp_SwapTableSync cannot be executed inside an active transaction.', 1;
+		throw 50000, 'z.usp_MoveTableSync cannot be executed inside an active transaction.', 1;
 
 	declare	@CleanPubName nvarchar(128) = nullif(trim(@PublicationName), N''),
 			@CleanTableName nvarchar(max) = nullif(trim(@TableName), N''),
@@ -30,56 +30,19 @@ begin
 	if @PublicationID is null and @CleanPubName is null and @CleanTableName is null and @ConfigID is null
 		throw 50000, 'Specify @PublicationID, @PublicationName, @ConfigID, or @TableName.', 1;
 
-	declare	@FilterSchema sysname, @FilterTable sysname;
+	declare	@FilterTable sysname;
 	if @CleanTableName is not null
 	begin
 		if parsename(@CleanTableName, 3) is not null
 			or parsename(@CleanTableName, 4) is not null
 			or parsename(@CleanTableName, 1) is null
 			throw 50000, '@TableName must be a valid one- or two-part table name.', 1;
-		select	@FilterSchema = parsename(@CleanTableName, 2),
-				@FilterTable = parsename(@CleanTableName, 1);
+		select	@FilterTable = parsename(@CleanTableName, 1);
 	end;
 
-	create table #SwapSyncCandidates(
-										ConfigID int not null primary key, PublicationID int not null, TargetDatabase sysname not null,
-										SourceParam1 nvarchar(520) not null, IsolationLevel varchar(32) not null, IsRemote bit not null,
-										IsActive bit not null, LifecycleState nvarchar(50), FilterName nvarchar(128) not null,
-										MatchesTable bit not null default (0)
-									);
-
-	if @ConfigID is not null
+	declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128);
+	if @ConfigID is null and (@PublicationID is not null or @CleanPubName is not null)
 	begin
-		insert into #SwapSyncCandidates(
-											ConfigID, PublicationID, TargetDatabase, SourceParam1, IsolationLevel,
-											IsRemote, IsActive, LifecycleState, FilterName
-										)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					isnull(try_convert(nvarchar(520), c.Param1), N''), pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive,
-					try_convert(nvarchar(50), g.Param5),
-					f.Name
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where c.ConfigID = @ConfigID;
-
-		if not exists (select 1 from #SwapSyncCandidates)
-			throw 50000, 'Could not find the Sync config.', 1;
-		if exists (select 1 from #SwapSyncCandidates where FilterName <> N'ChangeTracking' or isnull(LifecycleState, N'') not in (N'Prepared', N'Swapped', N'Cancelled'))
-			throw 50000, 'Swap sync supports only ChangeTracking swap configs.', 1;
-		if @PublicationID is not null and exists (select 1 from #SwapSyncCandidates where PublicationID <> @PublicationID)
-			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
-		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #SwapSyncCandidates) and Name = @CleanPubName)
-			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
-	end
-	else if @PublicationID is not null or @CleanPubName is not null
-	begin
-		declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128);
 		select	@ResolvedPubID = PublicationID,
 				@ResolvedPubName = Name
 		from z.SyncPublication
@@ -90,50 +53,54 @@ begin
 			throw 50000, 'Could not find the Sync publication.', 1;
 		if @PublicationID is not null and @CleanPubName is not null and @ResolvedPubName <> @CleanPubName
 			throw 50000, '@PublicationID and @PublicationName refer to different publications.', 1;
-
-		insert into #SwapSyncCandidates(
-											ConfigID, PublicationID, TargetDatabase, SourceParam1, IsolationLevel,
-											IsRemote, IsActive, LifecycleState, FilterName
-										)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					isnull(try_convert(nvarchar(520), c.Param1), N''), pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive,
-					try_convert(nvarchar(50), g.Param5),
-					f.Name
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where c.PublicationID = @ResolvedPubID;
-
-		if exists (select 1 from #SwapSyncCandidates where FilterName <> N'ChangeTracking' or isnull(LifecycleState, N'') not in (N'Prepared', N'Swapped', N'Cancelled'))
-			throw 50000, 'Swap sync supports only ChangeTracking swap configs.', 1;
-	end
-	else
-	begin
-		insert into #SwapSyncCandidates(
-											ConfigID, PublicationID, TargetDatabase, SourceParam1, IsolationLevel,
-											IsRemote, IsActive, LifecycleState, FilterName
-										)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					isnull(try_convert(nvarchar(520), c.Param1), N''), pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive,
-					try_convert(nvarchar(50), g.Param5),
-					f.Name
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where f.Name = N'ChangeTracking'
-				and try_convert(nvarchar(50), g.Param5) in (N'Prepared', N'Swapped', N'Cancelled')
-				and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable;
 	end;
+
+	create table #SwapSyncCandidates(
+										ConfigID int not null primary key, PublicationID int not null, TargetDatabase sysname not null,
+										SourceParam1 nvarchar(520) not null, IsolationLevel varchar(32) not null, IsRemote bit not null,
+										IsActive bit not null, LifecycleState nvarchar(50), FilterName nvarchar(128) not null,
+										MatchesTable bit not null default (0)
+									);
+
+	insert into #SwapSyncCandidates(
+										ConfigID, PublicationID, TargetDatabase, SourceParam1, IsolationLevel,
+										IsRemote, IsActive, LifecycleState, FilterName
+									)
+		select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
+				isnull(try_convert(nvarchar(520), c.Param1), N''), pub.SourceTransactionIsolationLevel,
+				iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
+				c.IsActive & pub.IsActive & sc.IsActive & tc.IsActive,
+				try_convert(nvarchar(50), g.Param5),
+				f.Name
+		from z.SyncConfig c
+			inner join z.SyncFilter f on f.FilterID = c.FilterID
+			inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
+			inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
+			inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
+			left join z.SyncProgress g on g.ConfigID = c.ConfigID
+		where (@ConfigID is not null and c.ConfigID = @ConfigID)
+			or (@ConfigID is null and @ResolvedPubID is not null and c.PublicationID = @ResolvedPubID)
+			or (
+					@ConfigID is null
+					and @ResolvedPubID is null
+					and f.Name = N'ChangeTracking'
+					and try_convert(nvarchar(50), g.Param5) in (N'Prepared', N'Swapped', N'Cancelled')
+					and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable
+				);
+
+	if @ConfigID is not null
+	begin
+		if not exists (select 1 from #SwapSyncCandidates)
+			throw 50000, 'Could not find the Sync config.', 1;
+		if @PublicationID is not null and exists (select 1 from #SwapSyncCandidates where PublicationID <> @PublicationID)
+			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
+		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #SwapSyncCandidates) and Name = @CleanPubName)
+			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
+	end;
+
+	if (@ConfigID is not null or @ResolvedPubID is not null)
+		and exists (select 1 from #SwapSyncCandidates where FilterName <> N'ChangeTracking' or isnull(LifecycleState, N'') not in (N'Prepared', N'Swapped', N'Cancelled'))
+		throw 50000, 'Swap sync supports only ChangeTracking swap configs.', 1;
 
 	if @CleanTableName is not null
 	begin

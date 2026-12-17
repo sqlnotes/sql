@@ -54,39 +54,9 @@ begin
 	if not exists (select 1 from #SwapPairs)
 		throw 50000, '@Tables must be a non-empty JSON array of table swap definitions.', 1;
 
-	declare	@TargetDatabase sysname, @UnquotedDatabaseName nvarchar(max);
-	if @DatabaseName is null
-		select	@TargetDatabase = db_name();
-	else
-	begin
-		if datalength(@DatabaseName) >= 6
-			and left(@DatabaseName, 1) = N'['
-			and right(@DatabaseName, 1) = N']'
-		begin
-			declare	@InnerDatabaseName nvarchar(max) = substring(@DatabaseName, 2, (datalength(@DatabaseName) / 2) - 2);
-			if charindex(N']', replace(@InnerDatabaseName, N']]', N'')) = 0
-				select	@UnquotedDatabaseName = replace(@InnerDatabaseName, N']]', N']');
-		end;
-
-		if @UnquotedDatabaseName is not null and datalength(@UnquotedDatabaseName) <= 256
-			select	@TargetDatabase = d.name
-			from sys.databases d
-			where d.name = @UnquotedDatabaseName
-				and datalength(d.name) = datalength(@UnquotedDatabaseName)
-				and d.state = 0
-				and has_dbaccess(d.name) = 1;
-
-		if @TargetDatabase is null and datalength(@DatabaseName) <= 256
-			select	@TargetDatabase = d.name
-			from sys.databases d
-			where d.name = @DatabaseName
-				and datalength(d.name) = datalength(@DatabaseName)
-				and d.state = 0
-				and has_dbaccess(d.name) = 1;
-
-		if @TargetDatabase is null
-			throw 50000, '@DatabaseName must identify an existing online accessible database.', 1;
-	end;
+	declare	@TargetDatabase sysname = z.fn_ResolveDatabaseName(@DatabaseName);
+	if @TargetDatabase is null
+		throw 50000, '@DatabaseName must identify an existing online accessible database.', 1;
 
 	declare	@DatabaseExecutor nvarchar(300) = quotename(@TargetDatabase) + N'.sys.sp_executesql';
 

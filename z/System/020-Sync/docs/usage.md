@@ -235,7 +235,7 @@ declare @IsInitializationCompleted bit = isnull(try_cast(session_context(N'z.Syn
 delete t
 from inserted s
     inner loop join [dbo].[Items] t on s.[Code] = t.[Code] and not (s.[ID] = t.[ID])
-where isnull(s.___IsDeleted___, 0) = 0;
+where isnull(s.__$IsDeleted, 0) = 0;
 */
 ```
 

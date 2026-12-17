@@ -306,6 +306,22 @@ Returns varchar(30) for absolute seconds: `MM:ss` below one hour, `HH:MM:ss` fro
 
 Formerly `z.fn_SecondsToTimeString`; update callers before deploying. System post removes the old name.
 
+## z.fn_ResolveDatabaseName
+
+Resolves a `@DatabaseName` parameter to an existing, online, accessible database on the local SQL Server instance.
+
+[Source](../../modules/1010%20Functions/z.fn_ResolveDatabaseName.sql)
+
+```sql
+create or alter function z.fn_ResolveDatabaseName
+(
+	@DatabaseName nvarchar(max)
+)
+returns sysname
+```
+
+Returns `db_name()` when `@DatabaseName` is `NULL`. For non-null inputs, checks bracketed identifiers by unquoted name first (supporting 128-character bracketed names and escaped `]]`), then falls back to an exact-length unquoted match against `sys.databases` (`state = 0` and `has_dbaccess(name) = 1`). Returns `NULL` for empty/whitespace strings, unknown names, or offline/inaccessible databases.
+
 ## z.fn_ShouldSkipTrigger
 
 Lets a cooperating trigger check whether the current connection asked it to skip its work. Use it with `z.usp_SkipTrigger`.

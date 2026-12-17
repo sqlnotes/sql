@@ -2,8 +2,8 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_SwapTableCutover.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_swaptablecutover
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveTableCutover.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_movetablecutover
 
 Performs lossless cutover of one or more prepared and initialized swap configs within a
 caller-initiated transaction: acquires transaction-scoped Sync semaphores, drains online
@@ -12,7 +12,7 @@ final guaranteed delta pass, copies object permissions and ownership, swaps tabl
 z.usp_SwapTable or z.usp_SwapTables, drops temporary Sync interface views, and records the
 Swapped state and retained backup table names.
 */
-create or alter procedure z.usp_SwapTableCutover
+create or alter procedure z.usp_MoveTableCutover
 (
 	@PublicationID int = null,
 	@PublicationName nvarchar(128) = null,
@@ -33,10 +33,10 @@ begin
 			@IsWithCheck bit = isnull(@WithCheck, 1);
 
 	if @IsShowPlan = 0 and @@trancount = 0
-		throw 50000, 'z.usp_SwapTableCutover must be executed within an active transaction.', 1;
+		throw 50000, 'z.usp_MoveTableCutover must be executed within an active transaction.', 1;
 	if @IsShowPlan = 0
 		and exists (select 1 from sys.dm_exec_sessions where session_id = @@spid and transaction_isolation_level in (1, 5))
-		throw 50000, 'z.usp_SwapTableCutover cannot run under READ UNCOMMITTED or SNAPSHOT isolation; use READ COMMITTED, REPEATABLE READ, or SERIALIZABLE.', 1;
+		throw 50000, 'z.usp_MoveTableCutover cannot run under READ UNCOMMITTED or SNAPSHOT isolation; use READ COMMITTED, REPEATABLE READ, or SERIALIZABLE.', 1;
 
 	if @FinalSyncIterations is null
 		select	@FinalSyncIterations = 3;
@@ -58,50 +58,11 @@ begin
 			)
 		throw 50000, '@TableName must be a valid one- or two-part table name.', 1;
 
-	create table #CutoverConfigs(
-									ConfigID int not null primary key, PublicationID int not null, TargetDatabase sysname not null,
-									SyncDbParam nvarchar(128), SourceConnectionID int not null, TargetConnectionID int not null,
-									IsolationLevel varchar(32) not null, IsRemote bit not null, IsConnActive bit not null,
-									IsPubActive bit not null, FilterName nvarchar(128) not null,
-									SourceTableName nvarchar(520) not null, ReplacementTableName nvarchar(520) not null,
-									TargetObject nvarchar(256) not null, FilteredScript nvarchar(max) not null, BatchSize int not null,
-									SourceObjectID int, TargetObjectID int, SourceSchemaID int, TargetSchemaID int,
-									SourceSchema nvarchar(128), SourceTable nvarchar(128), BackupTableName nvarchar(128),
-									SavedParam4 bigint, MinValidVersion bigint, MatchesTable bit not null default (0)
-								);
+	declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128),
+			@FilterTable nvarchar(128) = parsename(@CleanTableName, 1);
 
-	if @ConfigID is not null
+	if @ConfigID is null and (@PublicationID is not null or @CleanPubName is not null)
 	begin
-		insert into #CutoverConfigs(
-										ConfigID, PublicationID, TargetDatabase, SyncDbParam, SourceConnectionID, TargetConnectionID,
-										IsolationLevel, IsRemote, IsConnActive, IsPubActive, FilterName,
-										SourceTableName, ReplacementTableName, TargetObject, FilteredScript, BatchSize
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()), sc.DatabaseName,
-					pub.SourceConnectionID, pub.TargetConnectionID, pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					sc.IsActive & tc.IsActive, pub.IsActive, f.Name,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					isnull(try_convert(nvarchar(520), c.Param2), N''),
-					c.TargetObject, c.FilteredScript, c.BatchSize
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-			where c.ConfigID = @ConfigID
-				and c.IsActive = 1;
-
-		if not exists (select 1 from #CutoverConfigs)
-			throw 50000, 'Could not find an active Sync config for cutover.', 1;
-		if @PublicationID is not null and exists (select 1 from #CutoverConfigs where PublicationID <> @PublicationID)
-			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
-		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #CutoverConfigs) and Name = @CleanPubName)
-			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
-	end
-	else if @PublicationID is not null or @CleanPubName is not null
-	begin
-		declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128);
 		select	@ResolvedPubID = PublicationID,
 				@ResolvedPubName = Name
 		from z.SyncPublication
@@ -112,53 +73,60 @@ begin
 			throw 50000, 'Could not find the Sync publication.', 1;
 		if @PublicationID is not null and @CleanPubName is not null and @ResolvedPubName <> @CleanPubName
 			throw 50000, '@PublicationID and @PublicationName refer to different publications.', 1;
+	end;
 
-		insert into #CutoverConfigs(
-										ConfigID, PublicationID, TargetDatabase, SyncDbParam, SourceConnectionID, TargetConnectionID,
-										IsolationLevel, IsRemote, IsConnActive, IsPubActive, FilterName,
-										SourceTableName, ReplacementTableName, TargetObject, FilteredScript, BatchSize
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()), sc.DatabaseName,
-					pub.SourceConnectionID, pub.TargetConnectionID, pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					sc.IsActive & tc.IsActive, pub.IsActive, f.Name,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					isnull(try_convert(nvarchar(520), c.Param2), N''),
-					c.TargetObject, c.FilteredScript, c.BatchSize
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-			where c.PublicationID = @ResolvedPubID
-				and c.IsActive = 1;
-	end
-	else
+	create table #CutoverConfigs(
+									ConfigID int not null primary key, PublicationID int not null, TargetDatabase sysname not null,
+									SourceConnectionID int not null, TargetConnectionID int not null,
+									IsolationLevel varchar(32) not null, IsRemote bit not null, IsConnActive bit not null,
+									IsPubActive bit not null, FilterName nvarchar(128) not null,
+									SourceTableName nvarchar(520) not null, ReplacementTableName nvarchar(520) not null,
+									TargetObject nvarchar(256) not null,
+									SourceObjectID int, TargetObjectID int, SourceSchemaID int, TargetSchemaID int,
+									BackupTableName nvarchar(128), SavedParam4 bigint, MinValidVersion bigint,
+									MatchesTable bit not null default (0), NeedsPermissionCopy bit not null default (1)
+								);
+
+	insert into #CutoverConfigs(
+									ConfigID, PublicationID, TargetDatabase, SourceConnectionID, TargetConnectionID,
+									IsolationLevel, IsRemote, IsConnActive, IsPubActive, FilterName,
+									SourceTableName, ReplacementTableName, TargetObject
+								)
+		select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
+				pub.SourceConnectionID, pub.TargetConnectionID, pub.SourceTransactionIsolationLevel,
+				iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
+				sc.IsActive & tc.IsActive, pub.IsActive, f.Name,
+				isnull(try_convert(nvarchar(520), c.Param1), N''),
+				isnull(try_convert(nvarchar(520), c.Param2), N''),
+				c.TargetObject
+		from z.SyncConfig c
+			inner join z.SyncFilter f on f.FilterID = c.FilterID
+			inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
+			inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
+			inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
+			left join z.SyncProgress g on g.ConfigID = c.ConfigID
+		where c.IsActive = 1
+			and (
+					(@ConfigID is not null and c.ConfigID = @ConfigID)
+					or (@ConfigID is null and @ResolvedPubID is not null and c.PublicationID = @ResolvedPubID)
+					or (
+							@ConfigID is null
+							and @ResolvedPubID is null
+							and pub.IsActive = 1
+							and f.Name = N'ChangeTracking'
+							and try_convert(nvarchar(50), g.Param5) = N'Prepared'
+							and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable
+						)
+				);
+
+	if @ConfigID is not null
 	begin
-		declare	@FilterTable nvarchar(128) = parsename(@CleanTableName, 1);
-		insert into #CutoverConfigs(
-										ConfigID, PublicationID, TargetDatabase, SyncDbParam, SourceConnectionID, TargetConnectionID,
-										IsolationLevel, IsRemote, IsConnActive, IsPubActive, FilterName,
-										SourceTableName, ReplacementTableName, TargetObject, FilteredScript, BatchSize
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()), sc.DatabaseName,
-					pub.SourceConnectionID, pub.TargetConnectionID, pub.SourceTransactionIsolationLevel,
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					sc.IsActive & tc.IsActive, pub.IsActive, f.Name,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					isnull(try_convert(nvarchar(520), c.Param2), N''),
-					c.TargetObject, c.FilteredScript, c.BatchSize
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where c.IsActive = 1
-				and pub.IsActive = 1
-				and f.Name = N'ChangeTracking'
-				and try_convert(nvarchar(50), g.Param5) = N'Prepared'
-				and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable;
+		if not exists (select 1 from #CutoverConfigs)
+			throw 50000, 'Could not find an active Sync config for cutover.', 1;
+		if @PublicationID is not null and exists (select 1 from #CutoverConfigs where PublicationID <> @PublicationID)
+			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
+		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #CutoverConfigs) and Name = @CleanPubName)
+			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
 	end;
 
 	if @CleanTableName is not null
@@ -201,7 +169,7 @@ where object_id = object_id(@CleanTableName, N''U'');',
 	if not exists (select 1 from #CutoverConfigs)
 		throw 50000, 'No active prepared swap configs found for cutover.', 1;
 	if @ConfigID is null and @PublicationID is null and @CleanPubName is null
-		and (select count(distinct PublicationID) from #CutoverConfigs) > 1
+		and (select count(*) from #CutoverConfigs) > 1
 		throw 50000, 'Multiple active swap configs match @TableName; specify @PublicationID, @PublicationName, or @ConfigID.', 1;
 
 	if exists (select 1 from #CutoverConfigs where IsRemote = 1)
@@ -229,7 +197,6 @@ where object_id = object_id(@CleanTableName, N''U'');',
 		throw 50000, 'Swap config metadata (Param1, Param2, or TargetObject) is invalid.', 1;
 
 	declare	@TargetDatabase sysname = (select top (1) TargetDatabase from #CutoverConfigs),
-			@SyncDbParam sysname = (select top (1) SyncDbParam from #CutoverConfigs),
 			@ConfigCount int = (select count(*) from #CutoverConfigs);
 
 	if not exists (select 1 from sys.databases where name = @TargetDatabase and state = 0 and has_dbaccess(name) = 1)
@@ -238,12 +205,44 @@ where object_id = object_id(@CleanTableName, N''U'');',
 	declare	@DatabaseExecutor nvarchar(300) = quotename(@TargetDatabase) + N'.sys.sp_executesql',
 			@SemaphoreName nvarchar(200),
 			@LockSlot int,
-			@SessionID int = @@spid,
-			@CfgID int, @CfgPubID int, @CfgSource nvarchar(520), @CfgReplacement nvarchar(520),
-			@CfgTargetObject nvarchar(256), @CfgFilteredScript nvarchar(max), @CfgBatchSize int,
-			@CfgSavedParam4 bigint, @CfgMinValid bigint,
-			@P1 sql_variant, @P2 sql_variant, @P3 sql_variant, @P4 sql_variant, @P5 sql_variant, @P6 sql_variant,
-			@InitDone bit, @PassBatchCount int, @PassTotalRows bigint, @PassStart datetime2(7), @PassEnd datetime2(7);
+			@CfgID int, @CfgSource nvarchar(520), @CfgReplacement nvarchar(520),
+			@CfgSavedParam4 bigint, @UsedParam3 bigint, @NewParam4 bigint,
+			@PassTotalRows bigint,
+			@InspectTargetsSQL nvarchar(max) = N'
+update t
+	set SourceObjectID = s.object_id,
+		SourceSchemaID = s.schema_id,
+		TargetObjectID = r.object_id,
+		TargetSchemaID = r.schema_id,
+		MinValidVersion = change_tracking_min_valid_version(s.object_id),
+		NeedsPermissionCopy = case
+								when s.principal_id is not null
+									or r.principal_id is not null
+									or exists (select 1 from sys.database_permissions p where p.class = 1 and p.major_id in (s.object_id, r.object_id))
+								then 1
+								else 0
+							  end
+from #CutoverConfigs t
+	left join sys.tables s on s.object_id = object_id(t.SourceTableName, N''U'')
+	left join sys.tables r on r.object_id = object_id(t.ReplacementTableName, N''U'');',
+			@BuildLockTablesSQL nvarchar(max) = N'
+insert into #CutoverLockTables (ObjectID, QuotedName)
+	select distinct ObjectID, QuotedName
+	from (
+			select	SourceObjectID ObjectID, SourceTableName QuotedName from #CutoverConfigs
+			union
+			select	TargetObjectID ObjectID, ReplacementTableName QuotedName from #CutoverConfigs
+			union
+			select	fk.parent_object_id ObjectID, quotename(object_schema_name(fk.parent_object_id)) + N''.'' + quotename(object_name(fk.parent_object_id)) QuotedName
+			from sys.foreign_keys fk
+				inner join #CutoverConfigs c on c.SourceObjectID = fk.referenced_object_id
+			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.parent_object_id or x.TargetObjectID = fk.parent_object_id)
+			union
+			select	fk.referenced_object_id ObjectID, quotename(object_schema_name(fk.referenced_object_id)) + N''.'' + quotename(object_name(fk.referenced_object_id)) QuotedName
+			from sys.foreign_keys fk
+				inner join #CutoverConfigs c on c.SourceObjectID = fk.parent_object_id or c.TargetObjectID = fk.parent_object_id
+			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.referenced_object_id or x.TargetObjectID = fk.referenced_object_id)
+		) l;';
 
 	create table #CutoverLockTables(ObjectID int not null primary key, QuotedName nvarchar(520) not null);
 
@@ -262,18 +261,7 @@ where object_id = object_id(@CleanTableName, N''U'');',
 		if (select count(*) from #CutoverConfigs where SavedParam4 is not null) <> @ConfigCount
 			throw 50000, 'All targeted swap configs must be Prepared, initialization-completed, cleanly finished, and error-free before cutover.', 1;
 
-		exec @DatabaseExecutor	N'
-update t
-	set SourceObjectID = s.object_id,
-		SourceSchemaID = s.schema_id,
-		SourceSchema = schema_name(s.schema_id),
-		SourceTable = s.name,
-		TargetObjectID = r.object_id,
-		TargetSchemaID = r.schema_id,
-		MinValidVersion = change_tracking_min_valid_version(s.object_id)
-from #CutoverConfigs t
-	left join sys.tables s on s.object_id = object_id(t.SourceTableName, N''U'')
-	left join sys.tables r on r.object_id = object_id(t.ReplacementTableName, N''U'');';
+		exec @DatabaseExecutor @InspectTargetsSQL;
 
 		if exists (select 1 from #CutoverConfigs where SourceObjectID is null or TargetObjectID is null or SourceObjectID = TargetObjectID or SourceSchemaID <> TargetSchemaID)
 			throw 50000, 'Source and replacement tables must exist in the same schema of the target database.', 1;
@@ -282,25 +270,7 @@ from #CutoverConfigs t
 		if exists (select 1 from #CutoverConfigs where SavedParam4 < MinValidVersion)
 			throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
 
-		exec @DatabaseExecutor	N'
-insert into #CutoverLockTables (ObjectID, QuotedName)
-	select distinct ObjectID, QuotedName
-	from (
-			select	SourceObjectID ObjectID, SourceTableName QuotedName from #CutoverConfigs
-			union
-			select	TargetObjectID ObjectID, ReplacementTableName QuotedName from #CutoverConfigs
-			union
-			select	fk.parent_object_id ObjectID, quotename(object_schema_name(fk.parent_object_id)) + N''.'' + quotename(object_name(fk.parent_object_id)) QuotedName
-			from sys.foreign_keys fk
-				inner join #CutoverConfigs c on c.SourceObjectID = fk.referenced_object_id
-			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.parent_object_id or x.TargetObjectID = fk.parent_object_id)
-			union
-			select	fk.referenced_object_id ObjectID, quotename(object_schema_name(fk.referenced_object_id)) + N''.'' + quotename(object_name(fk.referenced_object_id)) QuotedName
-			from sys.foreign_keys fk
-				inner join #CutoverConfigs c on c.SourceObjectID = fk.parent_object_id or c.TargetObjectID = fk.parent_object_id
-			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.referenced_object_id or x.TargetObjectID = fk.referenced_object_id)
-		) l;',
-								N'';
+		exec @DatabaseExecutor @BuildLockTablesSQL;
 
 		create table #CutoverPlan (Ordinal int identity(1, 1) not null primary key, PartName varchar(40) not null, Definition nvarchar(max) not null);
 		create table #SubPlan (SubOrdinal int not null, PartName varchar(40) not null, Definition nvarchar(max) not null);
@@ -309,7 +279,7 @@ insert into #CutoverLockTables (ObjectID, QuotedName)
 			insert into #CutoverPlan (PartName, Definition)
 				select	'Online Drain',
 						N'-- Up to ' + cast(@FinalSyncIterations as nvarchar(10))
-						+ N' pre-lock drain delta iteration(s) (stopping on 0 rows): z.usp_SyncEvaluateFilter + z.usp_SyncCopy on ConfigID = '
+						+ N' pre-lock drain delta iteration(s) (stopping on 0 rows): z.usp_SyncOne on ConfigID = '
 						+ cast(ConfigID as nvarchar(20)) + N' (' + SourceTableName + N' -> ' + TargetObject + N').'
 				from #CutoverConfigs
 				order by ConfigID;
@@ -322,7 +292,7 @@ insert into #CutoverLockTables (ObjectID, QuotedName)
 
 		insert into #CutoverPlan (PartName, Definition)
 			select	'Final Delta',
-					N'-- Guaranteed locked delta pass: z.usp_SyncEvaluateFilter + z.usp_SyncCopy on ConfigID = '
+					N'-- Guaranteed locked delta pass: z.usp_SyncOne on ConfigID = '
 					+ cast(ConfigID as nvarchar(20)) + N' (' + SourceTableName + N' -> ' + TargetObject + N').'
 			from #CutoverConfigs
 			order by ConfigID;
@@ -330,6 +300,7 @@ insert into #CutoverLockTables (ObjectID, QuotedName)
 		declare cPlanPerms cursor local static forward_only read_only for
 			select	SourceTableName, ReplacementTableName
 			from #CutoverConfigs
+			where NeedsPermissionCopy = 1
 			order by ConfigID;
 		open cPlanPerms;
 		fetch next from cPlanPerms into @CfgSource, @CfgReplacement;
@@ -425,14 +396,20 @@ insert into #CutoverLockTables (ObjectID, QuotedName)
 			from #CutoverConfigs
 			order by ConfigID;
 
-		select	Ordinal, PartName, Definition
-		from #CutoverPlan
-		order by Ordinal;
+		if object_id(N'tempdb..#MoveTablePlanSink') is not null
+			insert into #MoveTablePlanSink (PartName, Definition)
+				select	PartName, Definition
+				from #CutoverPlan
+				order by Ordinal;
+		else
+			select	Ordinal, PartName, Definition
+			from #CutoverPlan
+			order by Ordinal;
 		return;
 	end;
 
 	begin try
-		save tran z_usp_SwapTableCutover;
+		save tran z_usp_MoveTableCutover;
 
 		-- 1. Acquire transaction-scoped Sync semaphores in deterministic ConfigID order to wait for any in-flight Sync ticks.
 		declare cSemaphores cursor local static forward_only read_only for
@@ -470,18 +447,7 @@ insert into #CutoverLockTables (ObjectID, QuotedName)
 			throw 50000, 'All targeted swap configs must be Prepared, initialization-completed, cleanly finished, and error-free before cutover.', 1;
 
 		-- 3. Resolve target database objects and verify Change Tracking retention covers our saved watermark.
-		exec @DatabaseExecutor	N'
-update t
-	set SourceObjectID = s.object_id,
-		SourceSchemaID = s.schema_id,
-		SourceSchema = schema_name(s.schema_id),
-		SourceTable = s.name,
-		TargetObjectID = r.object_id,
-		TargetSchemaID = r.schema_id,
-		MinValidVersion = change_tracking_min_valid_version(s.object_id)
-from #CutoverConfigs t
-	left join sys.tables s on s.object_id = object_id(t.SourceTableName, N''U'')
-	left join sys.tables r on r.object_id = object_id(t.ReplacementTableName, N''U'');';
+		exec @DatabaseExecutor @InspectTargetsSQL;
 
 		if exists (select 1 from #CutoverConfigs where SourceObjectID is null or TargetObjectID is null or SourceObjectID = TargetObjectID or SourceSchemaID <> TargetSchemaID)
 			throw 50000, 'Source and replacement tables must exist in the same schema of the target database.', 1;
@@ -490,66 +456,42 @@ from #CutoverConfigs t
 		if exists (select 1 from #CutoverConfigs where SavedParam4 < MinValidVersion)
 			throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
 
-		-- 4. Run up to @FinalSyncIterations fast online drain deltas (stopping early when a pass delivers 0 rows).
-		declare	@Iter int = 1, @IterRows bigint;
+		-- 4. Run up to @FinalSyncIterations fast online drain deltas via z.usp_SyncOne (stopping early on 0 rows).
+		declare	@Iter int = 1, @IterRows bigint, @CurrentCTVersion bigint;
 		while @Iter <= @FinalSyncIterations
 		begin
-			select	@IterRows = 0;
+			select	@IterRows = 0, @CurrentCTVersion = null;
+			exec @DatabaseExecutor	N'select @CurrentCTVersion = change_tracking_current_version();',
+									N'@CurrentCTVersion bigint output',
+									@CurrentCTVersion = @CurrentCTVersion output;
+
 			declare cDrainConfigs cursor local static forward_only read_only for
-				select	ConfigID, PublicationID, FilteredScript, TargetObject, BatchSize, SavedParam4, MinValidVersion
+				select	ConfigID, SavedParam4
 				from #CutoverConfigs
+				where @CurrentCTVersion is null
+					or SavedParam4 < @CurrentCTVersion
 				order by ConfigID;
 			open cDrainConfigs;
-			fetch next from cDrainConfigs into @CfgID, @CfgPubID, @CfgFilteredScript, @CfgTargetObject, @CfgBatchSize, @CfgSavedParam4, @CfgMinValid;
+			fetch next from cDrainConfigs into @CfgID, @CfgSavedParam4;
 			while @@fetch_status = 0
 			begin
-				if @CfgSavedParam4 < @CfgMinValid
-					throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
+				select	@PassTotalRows = 0;
+				exec z.usp_SyncOne @ConfigID = @CfgID, @RaiseError = 1, @TotalRows = @PassTotalRows output;
 
-				select	@PassStart = sysdatetime();
-				exec z.usp_UpdateSyncProgress	@ConfigID = @CfgID,
-												@StartDate = @PassStart,
-												@SourceSessionID = @SessionID,
-												@TargetSessionID = @SessionID;
-
-				exec z.usp_SyncEvaluateFilter	@ConfigID = @CfgID,
-												@Param1 = @P1 output, @Param2 = @P2 output,
-												@Param3 = @P3 output, @Param4 = @P4 output,
-												@Param5 = @P5 output, @Param6 = @P6 output,
-												@IsInitializationCompleted = @InitDone output;
-				if try_convert(bigint, @P3) is null or try_convert(bigint, @P3) > @CfgSavedParam4
-					throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
-
-				select	@PassBatchCount = 0, @PassTotalRows = 0;
-				exec z.usp_SyncCopy	@ConfigID = @CfgID,
-									@PublicationID = @CfgPubID,
-									@SourceScript = @CfgFilteredScript,
-									@TargetObject = @CfgTargetObject,
-									@BatchSize = @CfgBatchSize,
-									@Param1 = @P1 output, @Param2 = @P2 output,
-									@Param3 = @P3 output, @Param4 = @P4 output,
-									@Param5 = @P5 output, @Param6 = @P6 output,
-									@SourceDatabaseName = @SyncDbParam,
-									@TargetDatabaseName = @SyncDbParam,
-									@IsInitializationCompleted = @InitDone output,
-									@BatchCount = @PassBatchCount output,
-									@TotalRows = @PassTotalRows output;
-
-				select	@PassEnd = sysdatetime();
-				exec z.usp_UpdateSyncProgress	@ConfigID = @CfgID,
-												@Param3 = @P3, @Param4 = @P4,
-												@Param5 = @P5, @Param6 = @P6,
-												@BatchCount = @PassBatchCount,
-												@TotalRows = @PassTotalRows,
-												@EndDate = @PassEnd,
-												@IsInitializationCompleted = @InitDone;
-
-				update #CutoverConfigs
-					set SavedParam4 = try_convert(bigint, @P4)
+				select	@UsedParam3 = try_convert(bigint, Param3),
+						@NewParam4 = try_convert(bigint, Param4)
+				from z.SyncProgress
 				where ConfigID = @CfgID;
 
-				select	@IterRows += @PassTotalRows;
-				fetch next from cDrainConfigs into @CfgID, @CfgPubID, @CfgFilteredScript, @CfgTargetObject, @CfgBatchSize, @CfgSavedParam4, @CfgMinValid;
+				if @UsedParam3 is null or @UsedParam3 > @CfgSavedParam4
+					throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
+
+				update #CutoverConfigs
+					set SavedParam4 = @NewParam4
+				where ConfigID = @CfgID;
+
+				select	@IterRows += isnull(@PassTotalRows, 0);
+				fetch next from cDrainConfigs into @CfgID, @CfgSavedParam4;
 			end;
 			close cDrainConfigs;
 			deallocate cDrainConfigs;
@@ -584,87 +526,57 @@ where s.object_id is null
 
 		-- 6. Acquire deterministic object_id-ordered TABLOCKX, HOLDLOCK on all sources, replacements, and external FK tables.
 		declare	@LockSQL nvarchar(max);
-		exec @DatabaseExecutor	N'
-insert into #CutoverLockTables (ObjectID, QuotedName)
-	select distinct ObjectID, QuotedName
-	from (
-			select	SourceObjectID ObjectID, SourceTableName QuotedName from #CutoverConfigs
-			union
-			select	TargetObjectID ObjectID, ReplacementTableName QuotedName from #CutoverConfigs
-			union
-			select	fk.parent_object_id ObjectID, quotename(object_schema_name(fk.parent_object_id)) + N''.'' + quotename(object_name(fk.parent_object_id)) QuotedName
-			from sys.foreign_keys fk
-				inner join #CutoverConfigs c on c.SourceObjectID = fk.referenced_object_id
-			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.parent_object_id or x.TargetObjectID = fk.parent_object_id)
-			union
-			select	fk.referenced_object_id ObjectID, quotename(object_schema_name(fk.referenced_object_id)) + N''.'' + quotename(object_name(fk.referenced_object_id)) QuotedName
-			from sys.foreign_keys fk
-				inner join #CutoverConfigs c on c.SourceObjectID = fk.parent_object_id or c.TargetObjectID = fk.parent_object_id
-			where not exists (select 1 from #CutoverConfigs x where x.SourceObjectID = fk.referenced_object_id or x.TargetObjectID = fk.referenced_object_id)
-		) l;',
-								N'';
+		exec @DatabaseExecutor @BuildLockTablesSQL;
 
 		select	@LockSQL = N'declare @LockDummy int; '
 							+ string_agg(cast(N'select top (0) @LockDummy = 1 from ' + QuotedName + N' with (tablockx, holdlock);' as nvarchar(max)), N' ') within group (order by ObjectID)
 		from #CutoverLockTables;
 		exec @DatabaseExecutor @LockSQL;
 
-		-- Refresh min valid version after locks are held and run 1 final guaranteed delta pass.
+		-- Refresh min valid version and current CT version after locks are held, validate retention across all configs,
+		-- and run 1 final guaranteed delta pass via z.usp_SyncOne for any config behind @CurrentCTVersion.
+		select	@CurrentCTVersion = null;
 		exec @DatabaseExecutor	N'
 update t
-	set MinValidVersion = change_tracking_min_valid_version(t.SourceObjectID)
-from #CutoverConfigs t;';
+	set MinValidVersion = change_tracking_min_valid_version(t.SourceObjectID),
+		NeedsPermissionCopy = case
+								when s.principal_id is not null
+									or r.principal_id is not null
+									or exists (select 1 from sys.database_permissions p where p.class = 1 and p.major_id in (t.SourceObjectID, t.TargetObjectID))
+								then 1
+								else 0
+							  end
+from #CutoverConfigs t
+	inner join sys.objects s on s.object_id = t.SourceObjectID
+	inner join sys.objects r on r.object_id = t.TargetObjectID;
+select	@CurrentCTVersion = change_tracking_current_version();',
+								N'@CurrentCTVersion bigint output',
+								@CurrentCTVersion = @CurrentCTVersion output;
+
+		if exists (select 1 from #CutoverConfigs where MinValidVersion is null or SavedParam4 < MinValidVersion)
+			throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
 
 		declare cFinalDelta cursor local static forward_only read_only for
-			select	ConfigID, PublicationID, FilteredScript, TargetObject, BatchSize, SavedParam4, MinValidVersion
+			select	ConfigID, SavedParam4
 			from #CutoverConfigs
+			where @CurrentCTVersion is null
+				or SavedParam4 < @CurrentCTVersion
 			order by ConfigID;
 		open cFinalDelta;
-		fetch next from cFinalDelta into @CfgID, @CfgPubID, @CfgFilteredScript, @CfgTargetObject, @CfgBatchSize, @CfgSavedParam4, @CfgMinValid;
+		fetch next from cFinalDelta into @CfgID, @CfgSavedParam4;
 		while @@fetch_status = 0
 		begin
-			if @CfgMinValid is null or @CfgSavedParam4 < @CfgMinValid
+			select	@PassTotalRows = 0;
+			exec z.usp_SyncOne @ConfigID = @CfgID, @RaiseError = 1, @TotalRows = @PassTotalRows output;
+
+			select	@UsedParam3 = try_convert(bigint, Param3)
+			from z.SyncProgress
+			where ConfigID = @CfgID;
+
+			if @UsedParam3 is null or @UsedParam3 > @CfgSavedParam4
 				throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
 
-			select	@PassStart = sysdatetime();
-			exec z.usp_UpdateSyncProgress	@ConfigID = @CfgID,
-											@StartDate = @PassStart,
-											@SourceSessionID = @SessionID,
-											@TargetSessionID = @SessionID;
-
-			exec z.usp_SyncEvaluateFilter	@ConfigID = @CfgID,
-											@Param1 = @P1 output, @Param2 = @P2 output,
-											@Param3 = @P3 output, @Param4 = @P4 output,
-											@Param5 = @P5 output, @Param6 = @P6 output,
-											@IsInitializationCompleted = @InitDone output;
-			if try_convert(bigint, @P3) is null or try_convert(bigint, @P3) > @CfgSavedParam4
-				throw 50000, 'Change Tracking minimum valid version has advanced past the last synced watermark; re-initialize before cutover.', 1;
-
-			select	@PassBatchCount = 0, @PassTotalRows = 0;
-			exec z.usp_SyncCopy	@ConfigID = @CfgID,
-								@PublicationID = @CfgPubID,
-								@SourceScript = @CfgFilteredScript,
-								@TargetObject = @CfgTargetObject,
-								@BatchSize = @CfgBatchSize,
-								@Param1 = @P1 output, @Param2 = @P2 output,
-								@Param3 = @P3 output, @Param4 = @P4 output,
-								@Param5 = @P5 output, @Param6 = @P6 output,
-								@SourceDatabaseName = @SyncDbParam,
-								@TargetDatabaseName = @SyncDbParam,
-								@IsInitializationCompleted = @InitDone output,
-								@BatchCount = @PassBatchCount output,
-								@TotalRows = @PassTotalRows output;
-
-			select	@PassEnd = sysdatetime();
-			exec z.usp_UpdateSyncProgress	@ConfigID = @CfgID,
-											@Param3 = @P3, @Param4 = @P4,
-											@Param5 = @P5, @Param6 = @P6,
-											@BatchCount = @PassBatchCount,
-											@TotalRows = @PassTotalRows,
-											@EndDate = @PassEnd,
-											@IsInitializationCompleted = @InitDone;
-
-			fetch next from cFinalDelta into @CfgID, @CfgPubID, @CfgFilteredScript, @CfgTargetObject, @CfgBatchSize, @CfgSavedParam4, @CfgMinValid;
+			fetch next from cFinalDelta into @CfgID, @CfgSavedParam4;
 		end;
 		close cFinalDelta;
 		deallocate cFinalDelta;
@@ -673,6 +585,7 @@ from #CutoverConfigs t;';
 		declare cCopyPerms cursor local static forward_only read_only for
 			select	SourceTableName, ReplacementTableName
 			from #CutoverConfigs
+			where NeedsPermissionCopy = 1
 			order by ConfigID;
 		open cCopyPerms;
 		fetch next from cCopyPerms into @CfgSource, @CfgReplacement;
@@ -756,7 +669,7 @@ from #CutoverConfigs t;';
 	end try
 	begin catch
 		if xact_state() = 1
-			rollback tran z_usp_SwapTableCutover;
+			rollback tran z_usp_MoveTableCutover;
 		throw;
 	end catch;
 end

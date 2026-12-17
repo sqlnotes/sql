@@ -33,52 +33,23 @@ begin
 	declare	@SQL nvarchar(max), @InitialTransactionCount int = @@trancount,
 			@Savepoint varchar(32) = 'Copy_' + left(replace(convert(varchar(36), newid()), '-', ''), 27),
 			@SavepointEstablished bit = 0, @TargetObjectID int, @TargetUserTableID int, @TargetSchemaID int;
-	declare	@ObjectID int, @BaseIndexID int,
+	declare	@ObjectID int, @BaseIndexID int, @BaseIndexType int,
 			@TargetTableName sysname = parsename(@FullTargetTableName, 1), @TargetSchemaName sysname = parsename(@FullTargetTableName, 2),
 			@BaseFunctionID int, @BasePartitionColumnID int, @PlacementOverride nvarchar(600), @OverrideIsScheme bit = 0, @QuotedTarget nvarchar(517),
-			@Error nvarchar(2048), @BaseFileGroup sysname, @BaseCompression varchar(20),
+			@Error nvarchar(2048), @BaseFileGroup sysname, @BaseCompression varchar(20), @BaseCompressionClause nvarchar(max),
 			@LobFileGroup sysname, @HasLob bit, @Columns nvarchar(max), @SourceIndexCount int,
 			@LockEscalationDesc nvarchar(60), @LargeValueTypesOutOfRow bit, @TextInRowLimit int;
 
-	declare	@TargetDatabase sysname, @UnquotedDatabaseName nvarchar(max);
-	if @DatabaseName is null
-		select	@TargetDatabase = db_name();
-	else
-	begin
-		if datalength(@DatabaseName) >= 6
-			and left(@DatabaseName, 1) = N'['
-			and right(@DatabaseName, 1) = N']'
-		begin
-			declare	@InnerDatabaseName nvarchar(max) = substring(@DatabaseName, 2, (datalength(@DatabaseName) / 2) - 2);
-			if charindex(N']', replace(@InnerDatabaseName, N']]', N'')) = 0
-				select	@UnquotedDatabaseName = replace(@InnerDatabaseName, N']]', N']');
-		end;
-
-		if @UnquotedDatabaseName is not null and datalength(@UnquotedDatabaseName) <= 256
-			select	@TargetDatabase = d.name
-			from sys.databases d
-			where d.name = @UnquotedDatabaseName
-				and datalength(d.name) = datalength(@UnquotedDatabaseName)
-				and d.state = 0
-				and has_dbaccess(d.name) = 1;
-
-		if @TargetDatabase is null and datalength(@DatabaseName) <= 256
-			select	@TargetDatabase = d.name
-			from sys.databases d
-			where d.name = @DatabaseName
-				and datalength(d.name) = datalength(@DatabaseName)
-				and d.state = 0
-				and has_dbaccess(d.name) = 1;
-
-		if @TargetDatabase is null
-			throw 50000, '@DatabaseName must identify an existing online accessible database.', 1;
-	end;
+	declare	@TargetDatabase sysname = z.fn_ResolveDatabaseName(@DatabaseName);
+	if @TargetDatabase is null
+		throw 50000, '@DatabaseName must identify an existing online accessible database.', 1;
 
 	declare	@DatabaseExecutor nvarchar(300) = quotename(@TargetDatabase) + N'.sys.sp_executesql';
 
 	create table #CopySchemaScript (Ordinal int, PartName varchar(30), Definition nvarchar(max));
 	create table #CopyIndexes (IndexID int not null primary key, IndexType int not null, PartName varchar(30) not null, ExpectedType varchar(60) not null, KeyColNames nvarchar(max), IndexName sysname null, FileGroupName sysname null, Compression varchar(20) null, Placement nvarchar(600) null, IndexColumns nvarchar(max) null, IncludedColumns nvarchar(max) null, Options nvarchar(max) null, IsPrimaryKey bit not null, IsUniqueConstraint bit not null, IsUnique bit not null, FilterDefinition nvarchar(max) null, PrimaryXMLIndexID int null, XMLSecondaryType varchar(60) null);
 	create table #CopyDefaults (ColumnID int not null primary key, ColumnName sysname not null, DefaultDefinition nvarchar(max) not null);
+	create table #CopyPartComp (IndexID int not null primary key, CompressionClause nvarchar(max) not null);
 
 	select	@PartitionNumber = isnull(@PartitionNumber, 1), @DataCompression = upper(nullif(trim(@DataCompression), ''));
 	if nullif(trim(@FullSourceTableName), N'') is null or parsename(@FullSourceTableName, 3) is not null or parsename(@FullSourceTableName, 4) is not null
@@ -97,7 +68,8 @@ begin
 	select	@FileGroupOrPartitionScheme = nullif(trim(@FileGroupOrPartitionScheme), N'');
 
 	declare	@MetadataSQL nvarchar(max) = N'
-declare	@SchemeName sysname, @SchemeColumn sysname, @OpenParenthesis int;
+declare	@SchemeName sysname, @SchemeColumn sysname, @OpenParenthesis int,
+		@BaseFanout int, @TargetSchemeFanout int, @UsePerPartitionCompression bit = 0;
 
 select	@ObjectID = object_id(@FullSourceTableName, N''U''),
 		@TargetSchemaID = schema_id(@TargetSchemaName),
@@ -113,8 +85,10 @@ else if @TargetObjectID = @ObjectID
 
 if @Error is not null return;
 
-select	@BaseIndexID = i.index_id, @BaseFunctionID = ps.function_id
-	from sys.indexes i left join sys.partition_schemes ps on ps.data_space_id = i.data_space_id
+select	@BaseIndexID = i.index_id, @BaseIndexType = i.type, @BaseFunctionID = ps.function_id, @BaseFanout = pf.fanout
+	from sys.indexes i
+		left join sys.partition_schemes ps on ps.data_space_id = i.data_space_id
+		left join sys.partition_functions pf on pf.function_id = ps.function_id
 	where i.object_id = @ObjectID and i.index_id in (0, 1);
 select	@BasePartitionColumnID = column_id from sys.index_columns
 	where object_id = @ObjectID and index_id = @BaseIndexID and partition_ordinal = 1;
@@ -144,19 +118,45 @@ if @Error is null and exists(select * from sys.columns c where c.object_id = @Ob
 	select	@Error = N''Legacy ANSI_PADDING OFF columns and standalone bound defaults cannot be reproduced.'';
 if @Error is null and exists(select * from sys.fulltext_indexes where object_id = @ObjectID)
 	select	@Error = N''Full-text indexes are not supported.'';
--- Catalog serialization keeps optional 2022/2025 fields compatible with the 2019 baseline.
-if @Error is null and exists
-(
-	select	* from sys.partitions p cross apply(select (select p.* for xml raw, type) Metadata) m
-	where (p.object_id = @ObjectID or exists(select * from sys.internal_tables t where t.object_id = p.object_id and t.parent_id = @ObjectID)) and m.Metadata.exist(''/row[@xml_compression="1"]'') = 1
-)
-	select	@Error = N''XML compression is not supported by schema copy.'';
-if @Error is null and exists
-(
-	select	* from sys.index_columns c cross apply(select (select c.* for xml raw, type) Metadata) m
-	where c.object_id = @ObjectID and m.Metadata.exist(''/row[@column_store_order_ordinal > 0 or @data_clustering_ordinal > 0]'') = 1
-)
-	select	@Error = N''Ordered or data-clustered columnstore indexes are not supported.'';
+-- Optional SQL Server 2022/2025 catalog checks guarded by col_length for 2019 baseline compatibility.
+declare	@HasOptFeature bit = 0;
+if @Error is null and col_length(N''sys.partitions'', N''xml_compression'') is not null
+begin
+	exec sys.sp_executesql	N''
+select	@HasOptFeature = iif(
+								exists (select 1 from sys.partitions p where p.object_id = @ObjectID and p.xml_compression = 1)
+								or exists (
+												select	1
+												from sys.internal_tables it
+													inner join sys.partitions p on p.object_id = it.object_id
+												where it.parent_id = @ObjectID
+													and p.xml_compression = 1
+											),
+								1, 0
+							);'',
+							N''@ObjectID int, @HasOptFeature bit output'',
+							@ObjectID = @ObjectID, @HasOptFeature = @HasOptFeature output;
+	if @HasOptFeature = 1
+		select	@Error = N''XML compression is not supported by schema copy.'';
+end;
+if @Error is null and col_length(N''sys.index_columns'', N''column_store_order_ordinal'') is not null
+begin
+	select	@HasOptFeature = 0;
+	exec sys.sp_executesql	N''select @HasOptFeature = iif(exists (select 1 from sys.index_columns c where c.object_id = @ObjectID and c.column_store_order_ordinal > 0), 1, 0);'',
+							N''@ObjectID int, @HasOptFeature bit output'',
+							@ObjectID = @ObjectID, @HasOptFeature = @HasOptFeature output;
+	if @HasOptFeature = 1
+		select	@Error = N''Ordered or data-clustered columnstore indexes are not supported.'';
+end;
+if @Error is null and col_length(N''sys.index_columns'', N''data_clustering_ordinal'') is not null
+begin
+	select	@HasOptFeature = 0;
+	exec sys.sp_executesql	N''select @HasOptFeature = iif(exists (select 1 from sys.index_columns c where c.object_id = @ObjectID and c.data_clustering_ordinal > 0), 1, 0);'',
+							N''@ObjectID int, @HasOptFeature bit output'',
+							@ObjectID = @ObjectID, @HasOptFeature = @HasOptFeature output;
+	if @HasOptFeature = 1
+		select	@Error = N''Ordered or data-clustered columnstore indexes are not supported.'';
+end;
 if @Error is null and @DataCompression is not null and @DataCompression <> ''NONE'' and exists(select * from sys.xml_indexes where object_id = @ObjectID)
 	select	@Error = N''DataCompression overrides other than NONE are not supported for XML indexes.'';
 
@@ -195,7 +195,7 @@ else if replace(@FileGroupOrPartitionScheme, N'' '', N'''') collate Latin1_Gener
 	select	@PlacementOverride = quotename(name) from sys.filegroups where is_default = 1;
 else if replace(@FileGroupOrPartitionScheme, N'' '', N'''') collate Latin1_General_100_CI_AS = N''UseSourceObjectPartitionScheme''
 begin
-	select	@PlacementOverride = quotename(ps.name) + N''('' + quotename(col_name(@ObjectID, @BasePartitionColumnID)) + N'')'', @OverrideIsScheme = 1
+	select	@PlacementOverride = quotename(ps.name) + N''('' + quotename(col_name(@ObjectID, @BasePartitionColumnID)) + N'')'', @OverrideIsScheme = 1, @TargetSchemeFanout = @BaseFanout
 		from sys.partition_schemes ps where ps.function_id = @BaseFunctionID
 		and ps.data_space_id = (select data_space_id from sys.indexes where object_id = @ObjectID and index_id = @BaseIndexID);
 	if @PlacementOverride is null select @Error = N''The source does not use a partition scheme.'';
@@ -210,7 +210,11 @@ begin
 		if @OpenParenthesis > 1 and right(@FileGroupOrPartitionScheme, 1) = N'')''
 			select	@SchemeName = parsename(trim(left(@FileGroupOrPartitionScheme, @OpenParenthesis - 1)), 1),
 					@SchemeColumn = parsename(trim(substring(@FileGroupOrPartitionScheme, @OpenParenthesis + 1, len(@FileGroupOrPartitionScheme) - @OpenParenthesis - 1)), 1);
-		if exists(select * from sys.partition_schemes where name = @SchemeName)
+		select	@TargetSchemeFanout = pf.fanout
+		from sys.partition_schemes ps
+			inner join sys.partition_functions pf on pf.function_id = ps.function_id
+		where ps.name = @SchemeName;
+		if @TargetSchemeFanout is not null
 			and exists(select * from sys.columns where object_id = @ObjectID and name = @SchemeColumn)
 			select	@PlacementOverride = quotename(@SchemeName) + N''('' + quotename(@SchemeColumn) + N'')'', @OverrideIsScheme = 1;
 		else select @Error = N''Placement override must identify an existing filegroup or PartitionScheme(Column).'';
@@ -225,6 +229,50 @@ select	@BaseFileGroup = fg.name, @BaseCompression = case when i.type = 5 then ''
 		left join sys.destination_data_spaces d on d.partition_scheme_id = ps.data_space_id and d.destination_id = @PartitionNumber
 		inner join sys.filegroups fg on fg.data_space_id = case when ps.data_space_id is null then i.data_space_id else d.data_space_id end
 	where i.object_id = @ObjectID and i.index_id = @BaseIndexID;
+
+if @DataCompression is null and @OverrideIsScheme = 1 and @BaseFunctionID is not null and @TargetSchemeFanout = @BaseFanout
+begin
+	select	@UsePerPartitionCompression = 1;
+	;with PartComp as
+	(
+		select	p.index_id,
+				p.partition_number,
+				lower(p.data_compression_desc) CompDesc,
+				p.partition_number - row_number() over (partition by p.index_id, p.data_compression_desc order by p.partition_number) Grp
+		from sys.partitions p
+		where p.object_id = @ObjectID
+			and (
+					p.index_id = 0
+					or exists (select 1 from sys.indexes i where i.object_id = p.object_id and i.index_id = p.index_id and i.type in (1, 2, 5, 6))
+				)
+	),
+	CompRanges as
+	(
+		select	index_id, CompDesc, min(partition_number) MinPart, max(partition_number) MaxPart
+		from PartComp
+		group by index_id, CompDesc, Grp
+	),
+	CompByDesc as
+	(
+		select	index_id,
+				CompDesc,
+				string_agg(cast(iif(MinPart = MaxPart, cast(MinPart as nvarchar(10)), cast(MinPart as nvarchar(10)) + N'' to '' + cast(MaxPart as nvarchar(10))) as nvarchar(max)), N'', '') within group (order by MinPart) RangeList,
+				min(MinPart) FirstPart
+		from CompRanges
+		group by index_id, CompDesc
+	)
+	insert into #CopyPartComp (IndexID, CompressionClause)
+		select	index_id,
+				iif(count(*) = 1, N''data_compression = '' + max(CompDesc), string_agg(cast(N''data_compression = '' + CompDesc + N'' on partitions ('' + RangeList + N'')'' as nvarchar(max)), N'', '') within group (order by FirstPart))
+		from CompByDesc
+		group by index_id;
+end;
+
+select	@BaseCompressionClause = case
+									when @UsePerPartitionCompression = 1 and @BaseIndexType <> 5 then
+										isnull((select CompressionClause from #CopyPartComp where IndexID = @BaseIndexID), N''data_compression = '' + lower(@BaseCompression))
+									else N''data_compression = '' + lower(@BaseCompression)
+								 end;
 
 select	@SourceIndexCount = count(*) from sys.indexes where object_id = @ObjectID and index_id > 0;
 
@@ -248,11 +296,12 @@ insert into #CopyIndexes(IndexID, IndexType, PartName, ExpectedType, KeyColNames
 				+ case when i.type in (1, 2) then N'', optimize_for_sequential_key = '' + iif(i.optimize_for_sequential_key = 1, N''on'', N''off'') else N'''' end
 				+ case when i.type = 3 then N'''' when st.no_recompute = 1 then N'', statistics_norecompute = on'' else N'', statistics_norecompute = off'' end
 			else N''compression_delay = '' + convert(nvarchar(10), isnull(i.compression_delay, 0)) end
-			+ case when i.type = 3 then N'''' else N'', data_compression = '' + lower(isnull(@DataCompression, p.data_compression_desc)) end,
+			+ case when i.type = 3 then N'''' else N'', '' + isnull(pc.CompressionClause, N''data_compression = '' + lower(isnull(@DataCompression, p.data_compression_desc))) end,
 			i.is_primary_key, i.is_unique_constraint, i.is_unique, i.filter_definition, xi.using_xml_index_id, xi.secondary_type_desc
 	from sys.indexes i
 		left join sys.partitions p on p.object_id = i.object_id and p.index_id = i.index_id
 			and p.partition_number = case when @BaseFunctionID is null then 1 else @PartitionNumber end
+		left join #CopyPartComp pc on pc.IndexID = i.index_id
 		left join sys.partition_schemes ps on ps.data_space_id = i.data_space_id
 		left join sys.destination_data_spaces d on d.partition_scheme_id = ps.data_space_id and d.destination_id = p.partition_number
 		left join sys.filegroups fg on fg.data_space_id = case when ps.data_space_id is null then i.data_space_id else d.data_space_id end
@@ -320,7 +369,7 @@ insert into #CopyDefaults(ColumnID, ColumnName, DefaultDefinition)
 	where c.object_id = @ObjectID;';
 
 	exec @DatabaseExecutor	@MetadataSQL,
-							N'@FullSourceTableName nvarchar(256), @TargetSchemaName sysname, @QuotedTarget nvarchar(517), @FileGroupOrPartitionScheme nvarchar(128), @DataCompression varchar(20), @PartitionNumber int, @CopyIdentity bit, @ObjectID int output, @TargetSchemaID int output, @TargetObjectID int output, @TargetUserTableID int output, @BaseIndexID int output, @BaseFunctionID int output, @BasePartitionColumnID int output, @PlacementOverride nvarchar(600) output, @OverrideIsScheme bit output, @BaseFileGroup sysname output, @BaseCompression varchar(20) output, @LobFileGroup sysname output, @HasLob bit output, @Columns nvarchar(max) output, @SourceIndexCount int output, @LockEscalationDesc nvarchar(60) output, @LargeValueTypesOutOfRow bit output, @TextInRowLimit int output, @Error nvarchar(2048) output',
+							N'@FullSourceTableName nvarchar(256), @TargetSchemaName sysname, @QuotedTarget nvarchar(517), @FileGroupOrPartitionScheme nvarchar(128), @DataCompression varchar(20), @PartitionNumber int, @CopyIdentity bit, @ObjectID int output, @TargetSchemaID int output, @TargetObjectID int output, @TargetUserTableID int output, @BaseIndexID int output, @BaseIndexType int output, @BaseFunctionID int output, @BasePartitionColumnID int output, @PlacementOverride nvarchar(600) output, @OverrideIsScheme bit output, @BaseFileGroup sysname output, @BaseCompression varchar(20) output, @BaseCompressionClause nvarchar(max) output, @LobFileGroup sysname output, @HasLob bit output, @Columns nvarchar(max) output, @SourceIndexCount int output, @LockEscalationDesc nvarchar(60) output, @LargeValueTypesOutOfRow bit output, @TextInRowLimit int output, @Error nvarchar(2048) output',
 							@FullSourceTableName = @FullSourceTableName,
 							@TargetSchemaName = @TargetSchemaName,
 							@QuotedTarget = @QuotedTarget,
@@ -333,12 +382,14 @@ insert into #CopyDefaults(ColumnID, ColumnName, DefaultDefinition)
 							@TargetObjectID = @TargetObjectID output,
 							@TargetUserTableID = @TargetUserTableID output,
 							@BaseIndexID = @BaseIndexID output,
+							@BaseIndexType = @BaseIndexType output,
 							@BaseFunctionID = @BaseFunctionID output,
 							@BasePartitionColumnID = @BasePartitionColumnID output,
 							@PlacementOverride = @PlacementOverride output,
 							@OverrideIsScheme = @OverrideIsScheme output,
 							@BaseFileGroup = @BaseFileGroup output,
 							@BaseCompression = @BaseCompression output,
+							@BaseCompressionClause = @BaseCompressionClause output,
 							@LobFileGroup = @LobFileGroup output,
 							@HasLob = @HasLob output,
 							@Columns = @Columns output,
@@ -371,7 +422,7 @@ insert into #CopyDefaults(ColumnID, ColumnName, DefaultDefinition)
 		(10000, 'Table', N'create table ' + @QuotedTarget + nchar(13) + nchar(10) + N'(' + @Columns + nchar(13) + nchar(10)
 			+ N') on ' + isnull(@PlacementOverride, quotename(@BaseFileGroup))
 			+ case when @HasLob = 1 and @LobFileGroup is not null and @OverrideIsScheme = 0
-				then N' textimage_on ' + quotename(@LobFileGroup) else N'' end + N' with (data_compression = ' + lower(@BaseCompression) + N');');
+				then N' textimage_on ' + quotename(@LobFileGroup) else N'' end + N' with (' + @BaseCompressionClause + N');');
 	insert into #CopySchemaScript(Ordinal, PartName, Definition)
 		values (
 				10002, 'Table Options', N'alter table ' + @QuotedTarget + N' set (lock_escalation = ' + lower(@LockEscalationDesc) + N');'

@@ -77,7 +77,7 @@ declare @IsInit bit = 0;
 exec z.usp_SyncCopy
 	@ConfigID = 10,
 	@PublicationID = 1,
-	@SourceScript = N'select OrderID, Amount, cast(0 as bit) as ___IsDeleted___ from dbo.Orders;',
+	@SourceScript = N'select OrderID, Amount, cast(0 as bit) as __$IsDeleted from dbo.Orders;',
 	@TargetObject = N'dbo.Orders_Interface',
 	@BatchSize = 1500,
 	@SourceDatabaseName = N'SourceDB',

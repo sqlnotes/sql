@@ -2,16 +2,21 @@ create or alter procedure z.usp_SyncOne
 (
 	@ConfigID int = null,
 	@ConfigName nvarchar(300) = null,
-	@RaiseError bit = 1
+	@RaiseError bit = 1,
+	@TotalRows bigint = null output
 )
 as
 begin
 	set nocount, xact_abort on;
-	if @@trancount > 0
-		throw 50000, 'z.usp_SyncOne cannot be executed inside an active transaction.', 1;
+	select	@TotalRows = 0;
 
 	if @ConfigID is null and nullif(trim(@ConfigName), '') is null
 		throw 50000, 'Either @ConfigID or @ConfigName must be provided.', 1;
+
+	declare	@InitialTranCount int = @@trancount,
+			@LockOwner varchar(32) = iif(@@trancount > 0, 'Transaction', 'Session'),
+			@Savepoint varchar(32) = 'Sync_' + left(replace(convert(varchar(36), newid()), '-', ''), 27),
+			@SavepointEstablished bit = 0;
 
 	declare	@PublicationID int, @InitializationScript nvarchar(max), @FilteredScript nvarchar(max),
 			@FilterName nvarchar(128), @Param1 sql_variant, @Param2 sql_variant,
@@ -46,23 +51,26 @@ begin
 
 	declare	@SemaphoreName nvarchar(200) = N'z.Sync:' + cast(@ConfigID as nvarchar(20)),
 			@LockSlot int = 0;
-	exec @LockSlot = z.usp_AcquireSemaphore @SemaphoreName = @SemaphoreName, @TotalCount = 1, @LockOwner = 'Session', @LockTimeout = 0;
+	exec @LockSlot = z.usp_AcquireSemaphore @SemaphoreName = @SemaphoreName, @TotalCount = 1, @LockOwner = @LockOwner, @LockTimeout = 0;
 	if @LockSlot < 1
 	begin
 		print N'Sync config ' + @ConfigName + N' (ConfigID = ' + cast(@ConfigID as nvarchar(20)) + N') is already running.';
 		return;
 	end;
 
-	if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'read uncommitted'
-		set transaction isolation level read uncommitted;
-	else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'read committed'
-		set transaction isolation level read committed;
-	else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'repeatable read'
-		set transaction isolation level repeatable read;
-	else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'serializable'
-		set transaction isolation level serializable;
-	else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'snapshot'
-		set transaction isolation level snapshot;
+	if @InitialTranCount = 0
+	begin
+		if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'read uncommitted'
+			set transaction isolation level read uncommitted;
+		else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'read committed'
+			set transaction isolation level read committed;
+		else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'repeatable read'
+			set transaction isolation level repeatable read;
+		else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'serializable'
+			set transaction isolation level serializable;
+		else if @SourceTransactionIsolationLevel collate Latin1_General_100_CI_AS = 'snapshot'
+			set transaction isolation level snapshot;
+	end;
 
 	declare	@Param3 sql_variant, @Param4 sql_variant, @Param5 sql_variant, @Param6 sql_variant,
 			@EvalParam3 sql_variant, @EvalParam4 sql_variant, @EvalParam5 sql_variant, @EvalParam6 sql_variant,
@@ -74,6 +82,12 @@ begin
 			@SourceScript nvarchar(max),
 			@Now datetime2(7), @Error nvarchar(max);
 	begin try
+		if @InitialTranCount > 0
+		begin
+			save tran @Savepoint;
+			select	@SavepointEstablished = 1;
+		end;
+
 		select @Now = sysdatetime();
 		exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID, @StartDate = @Now,
 										@SourceSessionID = @SessionID, @TargetSessionID = @SessionID;
@@ -118,26 +132,38 @@ begin
 				@SourceScript = iif(@IsInitializationCompleted = 0 and @InitializationScript is not null, @InitializationScript, @FilteredScript),
 				@InitDeltaIntervalInSecond = iif(@IsInitializationCompleted = 0 and @CanInterleave = 1, @InitDeltaIntervalInSecond, 0);
 
-		exec z.usp_SyncCopy	@ConfigID = @ConfigID, @PublicationID = @PublicationID,
-							@SourceScript = @SourceScript, @TargetObject = @TargetObject,
-							@BatchSize = @BatchSize,
-							@Param1 = @Param1 output, @Param2 = @Param2 output, @Param3 = @Param3 output,
-							@Param4 = @Param4 output, @Param5 = @Param5 output, @Param6 = @Param6 output,
-							@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
-							@IsInitializationCompleted = @IsInitializationCompleted output,
-							@FilteredScript = @FilteredScript,
-							@InitDeltaIntervalInSecond = @InitDeltaIntervalInSecond;
+		declare	@PassBatches int = 0, @PassRows bigint = 0;
+		if not (
+					@RanInit = 0
+					and @IsInitializationCompleted = 1
+					and @FilterName = N'ChangeTracking'
+					and try_convert(bigint, @Param3) >= try_convert(bigint, @Param4)
+					and not exists (select 1 from z.SyncConfigEvent where ConfigID = @ConfigID)
+				)
+			exec z.usp_SyncCopy	@ConfigID = @ConfigID, @PublicationID = @PublicationID,
+								@SourceScript = @SourceScript, @TargetObject = @TargetObject,
+								@BatchSize = @BatchSize,
+								@Param1 = @Param1 output, @Param2 = @Param2 output, @Param3 = @Param3 output,
+								@Param4 = @Param4 output, @Param5 = @Param5 output, @Param6 = @Param6 output,
+								@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
+								@IsInitializationCompleted = @IsInitializationCompleted output,
+								@FilteredScript = @FilteredScript,
+								@InitDeltaIntervalInSecond = @InitDeltaIntervalInSecond,
+								@BatchCount = @PassBatches output,
+								@TotalRows = @PassRows output;
 
-		select @Now = sysdatetime();
+		select	@TotalRows += isnull(@PassRows, 0),
+				@Now = sysdatetime();
 		exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
 										@Param3 = @Param3, @Param4 = @Param4, @Param5 = @Param5, @Param6 = @Param6,
+										@BatchCount = @PassBatches, @TotalRows = @PassRows,
 										@EndDate = @Now, @IsInitializationCompleted = @IsInitializationCompleted;
 
 		if @RanInit = 1 and @IsInitializationCompleted = 1 and @FilterName <> N'Snapshot' and @FilteredScript is not null
 		begin
 			declare	@DeltaParam1 sql_variant, @DeltaParam2 sql_variant, @DeltaParam3 sql_variant,
 					@DeltaParam4 sql_variant, @DeltaParam5 sql_variant, @DeltaParam6 sql_variant,
-					@DeltaIsInitCompleted bit;
+					@DeltaIsInitCompleted bit, @DeltaBatches int = 0, @DeltaRows bigint = 0;
 			select @Now = sysdatetime();
 			exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID, @StartDate = @Now,
 											@SourceSessionID = @SessionID, @TargetSessionID = @SessionID;
@@ -154,10 +180,14 @@ begin
 									@Param1 = @DeltaParam1 output, @Param2 = @DeltaParam2 output, @Param3 = @DeltaParam3 output,
 									@Param4 = @DeltaParam4 output, @Param5 = @DeltaParam5 output, @Param6 = @DeltaParam6 output,
 									@SourceDatabaseName = @SourceDatabaseName, @TargetDatabaseName = @TargetDatabaseName,
-									@IsInitializationCompleted = @DeltaIsInitCompleted output;
-				select @Now = sysdatetime();
+									@IsInitializationCompleted = @DeltaIsInitCompleted output,
+									@BatchCount = @DeltaBatches output,
+									@TotalRows = @DeltaRows output;
+				select	@TotalRows += isnull(@DeltaRows, 0),
+						@Now = sysdatetime();
 				exec z.usp_UpdateSyncProgress	@ConfigID = @ConfigID,
 												@Param3 = @DeltaParam3, @Param4 = @DeltaParam4, @Param5 = @DeltaParam5, @Param6 = @DeltaParam6,
+												@BatchCount = @DeltaBatches, @TotalRows = @DeltaRows,
 												@EndDate = @Now, @IsInitializationCompleted = @DeltaIsInitCompleted;
 			end
 			else
@@ -168,21 +198,41 @@ begin
 												@EndDate = @Now, @IsInitializationCompleted = @IsInitializationCompleted;
 			end;
 		end;
-		exec z.usp_ReleaseSemaphore @SemaphoreName = @SemaphoreName, @SuppressException = 1, @Slot = @LockSlot, @LockOwner = 'Session';
+		if @InitialTranCount = 0
+			exec z.usp_ReleaseSemaphore @SemaphoreName = @SemaphoreName, @SuppressException = 1, @Slot = @LockSlot, @LockOwner = 'Session';
 	end try
 	begin catch
-		if @@trancount > 0
-			rollback;
-		set transaction isolation level read committed;
-		select @Error = z.fn_GetFullErrorMessage(), @Now = sysdatetime();
-		begin try
-			exec z.usp_UpdateSyncProgress @ConfigID = @ConfigID, @Error = @Error, @EndDate = @Now;
-		end try
-		begin catch
-		end catch;
-		exec z.usp_ReleaseSemaphore @SemaphoreName = @SemaphoreName, @SuppressException = 1, @Slot = @LockSlot, @LockOwner = 'Session';
-		if @RaiseError = 1
-			throw;
+		if @InitialTranCount = 0
+		begin
+			if @@trancount > 0
+				rollback;
+			set transaction isolation level read committed;
+			select @Error = z.fn_GetFullErrorMessage(), @Now = sysdatetime();
+			begin try
+				exec z.usp_UpdateSyncProgress @ConfigID = @ConfigID, @Error = @Error, @EndDate = @Now;
+			end try
+			begin catch
+			end catch;
+			exec z.usp_ReleaseSemaphore @SemaphoreName = @SemaphoreName, @SuppressException = 1, @Slot = @LockSlot, @LockOwner = 'Session';
+			if @RaiseError = 1
+				throw;
+		end
+		else
+		begin
+			if @SavepointEstablished = 1 and xact_state() = 1
+				rollback tran @Savepoint;
+			if @RaiseError = 0 and xact_state() = 1
+			begin
+				select @Error = z.fn_GetFullErrorMessage(), @Now = sysdatetime();
+				begin try
+					exec z.usp_UpdateSyncProgress @ConfigID = @ConfigID, @Error = @Error, @EndDate = @Now;
+				end try
+				begin catch
+				end catch;
+			end;
+			if @RaiseError = 1 or xact_state() = -1
+				throw;
+		end;
 	end catch;
 end
 go

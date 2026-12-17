@@ -2,8 +2,8 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_SwapTableCleanup.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_swaptablecleanup
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveTableCleanup.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_movetablecleanup
 
 Cleans up temporary Sync interface views/triggers, unswapped shadow tables, and (when
 @DropBackupTable = 1) retained post-cutover backup tables within a caller-initiated
@@ -11,7 +11,7 @@ transaction, disabling targeted Sync configs (marking unswapped configs Cancelle
 disabling the publication when targeting the whole publication or when no active configs
 remain. Does not delete publication/config rows or disable Change Tracking or CDC.
 */
-create or alter procedure z.usp_SwapTableCleanup
+create or alter procedure z.usp_MoveTableCleanup
 (
 	@PublicationID int = null,
 	@PublicationName nvarchar(128) = null,
@@ -27,7 +27,7 @@ begin
 			@IsDropBackup bit = isnull(@DropBackupTable, 0);
 
 	if @IsShowPlan = 0 and @@trancount = 0
-		throw 50000, 'z.usp_SwapTableCleanup must be executed within an active transaction.', 1;
+		throw 50000, 'z.usp_MoveTableCleanup must be executed within an active transaction.', 1;
 
 	declare	@CleanPubName nvarchar(128) = nullif(trim(@PublicationName), N''),
 			@CleanTableName nvarchar(max) = nullif(trim(@TableName), N''),
@@ -47,6 +47,9 @@ begin
 	if @ConfigID is null and @CleanTableName is null
 		select	@IsWholePublication = 1;
 
+	declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128), @ResolvedPubActive bit,
+			@FilterTable nvarchar(128) = parsename(@CleanTableName, 1);
+
 	create table #CleanupConfigs(
 									ConfigID int not null primary key, PublicationID int not null, TargetDatabase sysname not null,
 									IsRemote bit not null, FilterName nvarchar(128) not null, ConfigActive bit not null,
@@ -58,43 +61,8 @@ begin
 								);
 	create table #CleanupPubs (PublicationID int not null primary key, IsActive bit not null);
 
-	if @ConfigID is not null
+	if @ConfigID is null and (@PublicationID is not null or @CleanPubName is not null)
 	begin
-		insert into #CleanupConfigs(
-										ConfigID, PublicationID, TargetDatabase, IsRemote, FilterName, ConfigActive,
-										SourceParam1, ReplacementParam2, TargetObject, LifecycleState, BackupParam6
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					f.Name, c.IsActive,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					try_convert(nvarchar(520), c.Param2),
-					c.TargetObject,
-					try_convert(nvarchar(50), g.Param5),
-					try_convert(nvarchar(520), g.Param6)
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where c.ConfigID = @ConfigID;
-
-		if not exists (select 1 from #CleanupConfigs)
-			throw 50000, 'Could not find the Sync config.', 1;
-		if @PublicationID is not null and exists (select 1 from #CleanupConfigs where PublicationID <> @PublicationID)
-			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
-		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #CleanupConfigs) and Name = @CleanPubName)
-			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
-
-		insert into #CleanupPubs (PublicationID, IsActive)
-			select distinct pub.PublicationID, pub.IsActive
-			from #CleanupConfigs c
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID;
-	end
-	else if @PublicationID is not null or @CleanPubName is not null
-	begin
-		declare	@ResolvedPubID int, @ResolvedPubName nvarchar(128), @ResolvedPubActive bit;
 		select	@ResolvedPubID = PublicationID,
 				@ResolvedPubName = Name,
 				@ResolvedPubActive = IsActive
@@ -109,52 +77,50 @@ begin
 
 		insert into #CleanupPubs (PublicationID, IsActive)
 			values (@ResolvedPubID, @ResolvedPubActive);
+	end;
 
-		insert into #CleanupConfigs(
-										ConfigID, PublicationID, TargetDatabase, IsRemote, FilterName, ConfigActive,
-										SourceParam1, ReplacementParam2, TargetObject, LifecycleState, BackupParam6
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					f.Name, c.IsActive,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					try_convert(nvarchar(520), c.Param2),
-					c.TargetObject,
-					try_convert(nvarchar(50), g.Param5),
-					try_convert(nvarchar(520), g.Param6)
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where c.PublicationID = @ResolvedPubID;
-	end
-	else
+	insert into #CleanupConfigs(
+									ConfigID, PublicationID, TargetDatabase, IsRemote, FilterName, ConfigActive,
+									SourceParam1, ReplacementParam2, TargetObject, LifecycleState, BackupParam6
+								)
+		select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
+				iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
+				f.Name, c.IsActive,
+				isnull(try_convert(nvarchar(520), c.Param1), N''),
+				try_convert(nvarchar(520), c.Param2),
+				c.TargetObject,
+				try_convert(nvarchar(50), g.Param5),
+				try_convert(nvarchar(520), g.Param6)
+		from z.SyncConfig c
+			inner join z.SyncFilter f on f.FilterID = c.FilterID
+			inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
+			inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
+			inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
+			left join z.SyncProgress g on g.ConfigID = c.ConfigID
+		where (@ConfigID is not null and c.ConfigID = @ConfigID)
+			or (@ConfigID is null and @ResolvedPubID is not null and c.PublicationID = @ResolvedPubID)
+			or (
+					@ConfigID is null
+					and @ResolvedPubID is null
+					and f.Name = N'ChangeTracking'
+					and try_convert(nvarchar(50), g.Param5) in (N'Prepared', N'Swapped', N'Cancelled')
+					and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable
+					and (c.IsActive = 1 or (try_convert(nvarchar(50), g.Param5) = N'Swapped' and g.Param6 is not null))
+				);
+
+	if @ConfigID is not null
 	begin
-		declare	@FilterTable nvarchar(128) = parsename(@CleanTableName, 1);
-		insert into #CleanupConfigs(
-										ConfigID, PublicationID, TargetDatabase, IsRemote, FilterName, ConfigActive,
-										SourceParam1, ReplacementParam2, TargetObject, LifecycleState, BackupParam6
-									)
-			select	c.ConfigID, c.PublicationID, isnull(sc.DatabaseName, db_name()),
-					iif(sc.ConnectionString is not null or tc.ConnectionString is not null or pub.SourceConnectionID <> pub.TargetConnectionID, 1, 0),
-					f.Name, c.IsActive,
-					isnull(try_convert(nvarchar(520), c.Param1), N''),
-					try_convert(nvarchar(520), c.Param2),
-					c.TargetObject,
-					try_convert(nvarchar(50), g.Param5),
-					try_convert(nvarchar(520), g.Param6)
-			from z.SyncConfig c
-				inner join z.SyncFilter f on f.FilterID = c.FilterID
-				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID
-				inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
-				inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
-				left join z.SyncProgress g on g.ConfigID = c.ConfigID
-			where f.Name = N'ChangeTracking'
-				and try_convert(nvarchar(50), g.Param5) in (N'Prepared', N'Swapped', N'Cancelled')
-				and parsename(try_convert(nvarchar(520), c.Param1), 1) = @FilterTable
-				and (c.IsActive = 1 or (try_convert(nvarchar(50), g.Param5) = N'Swapped' and g.Param6 is not null));
+		if not exists (select 1 from #CleanupConfigs)
+			throw 50000, 'Could not find the Sync config.', 1;
+		if @PublicationID is not null and exists (select 1 from #CleanupConfigs where PublicationID <> @PublicationID)
+			throw 50000, '@ConfigID does not belong to @PublicationID.', 1;
+		if @CleanPubName is not null and not exists (select 1 from z.SyncPublication where PublicationID = (select PublicationID from #CleanupConfigs) and Name = @CleanPubName)
+			throw 50000, '@ConfigID does not belong to @PublicationName.', 1;
+
+		insert into #CleanupPubs (PublicationID, IsActive)
+			select distinct pub.PublicationID, pub.IsActive
+			from #CleanupConfigs c
+				inner join z.SyncPublication pub on pub.PublicationID = c.PublicationID;
 	end;
 
 	if @CleanTableName is not null
@@ -237,17 +203,25 @@ where TargetDatabase = @CheckDb;',
 			ReplacementQuoted = case
 									when parsename(ReplacementParam2, 1) is not null and parsename(ReplacementParam2, 2) is not null and parsename(ReplacementParam2, 3) is null and parsename(ReplacementParam2, 4) is null
 									then quotename(parsename(ReplacementParam2, 2)) + N'.' + quotename(parsename(ReplacementParam2, 1))
-								end,
-			BackupQuoted = iif(
-								nullif(trim(BackupParam6), N'') is not null and parsename(SourceParam1, 2) is not null,
-								quotename(parsename(SourceParam1, 2)) + N'.' + quotename(BackupParam6),
-								null
-							);
+								end;
 
-	declare	@DbName sysname, @DbProc nvarchar(300), @CfgID int, @LockSlot int, @SemaphoreName nvarchar(200);
+	declare	@DbName sysname, @DbProc nvarchar(300), @CfgID int, @LockSlot int, @SemaphoreName nvarchar(200),
+			@InspectObjectsSQL nvarchar(max) = N'
+update #CleanupConfigs
+	set InterfaceExists = iif(LifecycleState = N''Prepared'' and InterfaceQuoted is not null and object_id(InterfaceQuoted, N''V'') is not null, 1, 0),
+		ReplacementExists = iif(LifecycleState = N''Prepared'' and ReplacementQuoted is not null and object_id(ReplacementQuoted, N''U'') is not null, 1, 0),
+		BackupExists = iif(LifecycleState = N''Swapped'' and @IsDropBackup = 1 and BackupQuoted is not null and object_id(BackupQuoted, N''U'') is not null, 1, 0)
+where TargetDatabase = @DbName;';
 
 	if @IsShowPlan = 1
 	begin
+		update #CleanupConfigs
+			set BackupQuoted = iif(
+									nullif(trim(BackupParam6), N'') is not null and parsename(SourceParam1, 2) is not null,
+									quotename(parsename(SourceParam1, 2)) + N'.' + quotename(BackupParam6),
+									null
+								);
+
 		declare cPlanInspect cursor local static forward_only read_only for
 			select distinct TargetDatabase
 			from #CleanupConfigs;
@@ -259,12 +233,7 @@ where TargetDatabase = @CheckDb;',
 				throw 50000, 'Target database must be online and accessible.', 1;
 
 			select	@DbProc = quotename(@DbName) + N'.sys.sp_executesql';
-			exec @DbProc	N'
-update #CleanupConfigs
-	set InterfaceExists = iif(InterfaceQuoted is not null and object_id(InterfaceQuoted, N''V'') is not null, 1, 0),
-		ReplacementExists = iif(LifecycleState = N''Prepared'' and ReplacementQuoted is not null and object_id(ReplacementQuoted, N''U'') is not null, 1, 0),
-		BackupExists = iif(LifecycleState = N''Swapped'' and @IsDropBackup = 1 and BackupQuoted is not null and object_id(BackupQuoted, N''U'') is not null, 1, 0)
-where TargetDatabase = @DbName;',
+			exec @DbProc	@InspectObjectsSQL,
 							N'@DbName sysname, @IsDropBackup bit',
 							@DbName = @DbName,
 							@IsDropBackup = @IsDropBackup;
@@ -334,14 +303,20 @@ where TargetDatabase = @DbName;',
 					)
 			order by p.PublicationID;
 
-		select	Ordinal, PartName, Definition
-		from #CleanupPlan
-		order by Ordinal;
+		if object_id(N'tempdb..#MoveTablePlanSink') is not null
+			insert into #MoveTablePlanSink (PartName, Definition)
+				select	PartName, Definition
+				from #CleanupPlan
+				order by Ordinal;
+		else
+			select	Ordinal, PartName, Definition
+			from #CleanupPlan
+			order by Ordinal;
 		return;
 	end;
 
 	begin try
-		save tran z_usp_SwapTableCleanup;
+		save tran z_usp_MoveTableCleanup;
 
 		-- 1. Acquire transaction-scoped Sync semaphore(s) in deterministic ConfigID order.
 		declare cSemaphores cursor local static forward_only read_only for
@@ -389,12 +364,7 @@ where TargetDatabase = @DbName;',
 				throw 50000, 'Target database must be online and accessible.', 1;
 
 			select	@DbProc = quotename(@DbName) + N'.sys.sp_executesql';
-			exec @DbProc	N'
-update #CleanupConfigs
-	set InterfaceExists = iif(InterfaceQuoted is not null and object_id(InterfaceQuoted, N''V'') is not null, 1, 0),
-		ReplacementExists = iif(LifecycleState = N''Prepared'' and ReplacementQuoted is not null and object_id(ReplacementQuoted, N''U'') is not null, 1, 0),
-		BackupExists = iif(LifecycleState = N''Swapped'' and @IsDropBackup = 1 and BackupQuoted is not null and object_id(BackupQuoted, N''U'') is not null, 1, 0)
-where TargetDatabase = @DbName;',
+			exec @DbProc	@InspectObjectsSQL,
 							N'@DbName sysname, @IsDropBackup bit',
 							@DbName = @DbName,
 							@IsDropBackup = @IsDropBackup;
@@ -461,7 +431,7 @@ where TargetDatabase = @DbName;',
 	end try
 	begin catch
 		if xact_state() = 1
-			rollback tran z_usp_SwapTableCleanup;
+			rollback tran z_usp_MoveTableCleanup;
 		throw;
 	end catch;
 end

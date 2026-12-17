@@ -416,7 +416,7 @@ end catch;';
 			from #TableSchema
 			order by ColumnID
 			for xml path(''), type
-		).value('.', 'nvarchar(max)') + N'cast(0 as bit) as ___IsDeleted___;';
+		).value('.', 'nvarchar(max)') + N'cast(0 as bit) as __$IsDeleted;';
 
 	declare	@HasIdentity bit = iif(exists (select 1 from #TableSchema where IsIdentity = 1), 1, 0),
 			@IdentityOn nvarchar(512) = isnull((select top 1 N'set identity_insert ' + @TargetQuotedTableName + N' on;' from #TableSchema where IsIdentity = 1), N''),
@@ -485,17 +485,17 @@ end catch;';
 		).value('.', 'nvarchar(max)'), 1, 4, N'');
 
 		select @DeleteBlock = N'
-	if exists (select 1 from inserted where isnull(___IsDeleted___, 0) = 1)
+	if exists (select 1 from inserted where isnull(__$IsDeleted, 0) = 1)
 	begin
 		delete t
 		from ' + @TargetQuotedTableName + N' t
 			inner join inserted s on ' + @StrictJoinClause + N'
-		where isnull(s.___IsDeleted___, 0) = 1;
+		where isnull(s.__$IsDeleted, 0) = 1;
 
 		delete t
 		from ' + @TargetQuotedTableName + N' t
 			inner join inserted s on ' + @PhysicalPkJoin + N'
-		where isnull(s.___IsDeleted___, 0) = 1
+		where isnull(s.__$IsDeleted, 0) = 1
 			and (' + @AltKeyNullCheck + N');
 	end;';
 	end;
@@ -536,7 +536,7 @@ end catch;';
 	delete t
 	from inserted s
 		inner loop join ' + @TargetQuotedTableName + N' t on ' + u.UkJoinClause + N' and not (' + @UniqueConflictPkClause + N')
-	where isnull(s.___IsDeleted___, 0) = 0;'
+	where isnull(s.__$IsDeleted, 0) = 0;'
 		from #SourceIndexes i
 			cross apply (
 				select stuff((
@@ -609,9 +609,15 @@ end catch;';
 		declare	@DiffClause nvarchar(max) = stuff((
 					select N' or s.' + quotename(ColumnName) + N' is null and t.' + quotename(ColumnName) + N' is not null or s.' + quotename(ColumnName) + N' is not null and t.' + quotename(ColumnName) + N' is null or '
 						+ case
-							when DataType in ('xml', 'image', 'geometry', 'geography') then N'cast(s.' + quotename(ColumnName) + N' as varbinary(max)) <> cast(t.' + quotename(ColumnName) + N' as varbinary(max))'
-							when DataType = 'text' then N'cast(s.' + quotename(ColumnName) + N' as varchar(max)) <> cast(t.' + quotename(ColumnName) + N' as varchar(max))'
-							when DataType = 'ntext' then N'cast(s.' + quotename(ColumnName) + N' as nvarchar(max)) <> cast(t.' + quotename(ColumnName) + N' as nvarchar(max))'
+							when DataType in ('xml', 'geometry', 'geography') then N'cast(s.' + quotename(ColumnName) + N' as varbinary(max)) <> cast(t.' + quotename(ColumnName) + N' as varbinary(max))'
+							when SystemType = 'image' then N'datalength(s.' + quotename(ColumnName) + N') <> datalength(t.' + quotename(ColumnName) + N') or cast(s.' + quotename(ColumnName) + N' as varbinary(max)) <> cast(t.' + quotename(ColumnName) + N' as varbinary(max))'
+							when SystemType = 'text' then N'datalength(s.' + quotename(ColumnName) + N') <> datalength(t.' + quotename(ColumnName) + N') or cast(cast(s.' + quotename(ColumnName) + N' as varchar(max)) as varbinary(max)) <> cast(cast(t.' + quotename(ColumnName) + N' as varchar(max)) as varbinary(max))'
+							when SystemType = 'ntext' then N'datalength(s.' + quotename(ColumnName) + N') <> datalength(t.' + quotename(ColumnName) + N') or cast(cast(s.' + quotename(ColumnName) + N' as nvarchar(max)) as varbinary(max)) <> cast(cast(t.' + quotename(ColumnName) + N' as nvarchar(max)) as varbinary(max))'
+							when SystemType in ('varchar', 'nvarchar') then N'datalength(s.' + quotename(ColumnName) + N') <> datalength(t.' + quotename(ColumnName) + N') or cast(s.' + quotename(ColumnName) + N' as varbinary(' + iif(MaxLength = -1, N'max', N'8000') + N')) <> cast(t.' + quotename(ColumnName) + N' as varbinary(' + iif(MaxLength = -1, N'max', N'8000') + N'))'
+							when SystemType in ('char', 'nchar') and isnull(CollationName, N'') not like N'%[_]BIN%' then N'cast(s.' + quotename(ColumnName) + N' as varbinary(8000)) <> cast(t.' + quotename(ColumnName) + N' as varbinary(8000))'
+							when SystemType = 'varbinary' then N'datalength(s.' + quotename(ColumnName) + N') <> datalength(t.' + quotename(ColumnName) + N') or s.' + quotename(ColumnName) + N' <> t.' + quotename(ColumnName)
+							when SystemType = 'datetimeoffset' and @UseVarcharDateTime = 1 then N'convert(' + DataType + N', s.' + quotename(ColumnName) + N', 121) <> t.' + quotename(ColumnName) + N' or datepart(tzoffset, convert(' + DataType + N', s.' + quotename(ColumnName) + N', 121)) <> datepart(tzoffset, t.' + quotename(ColumnName) + N')'
+							when SystemType = 'datetimeoffset' then N's.' + quotename(ColumnName) + N' <> t.' + quotename(ColumnName) + N' or datepart(tzoffset, s.' + quotename(ColumnName) + N') <> datepart(tzoffset, t.' + quotename(ColumnName) + N')'
 							when @UseVarcharDateTime = 1 and (DataType like 'datetime%' or DataType like 'time%') and DataType not in ('timestamp', 'rowversion') then N'convert(' + DataType + N', s.' + quotename(ColumnName) + N', 121) <> t.' + quotename(ColumnName)
 							else N's.' + quotename(ColumnName) + N' <> t.' + quotename(ColumnName)
 						end
@@ -635,16 +641,16 @@ end catch;';
 		if @DeleteBlock = N''
 			select @MergeBody = N'	merge ' + @TargetQuotedTableName + N' t
 	using inserted s on ' + @JoinClause + N'
-	when not matched and isnull(s.___IsDeleted___, 0) = 0 then
+	when not matched and isnull(s.__$IsDeleted, 0) = 0 then
 		insert (' + @InsertCols + N')
 			values (' + @InsertVals + N')
-	when matched and isnull(s.___IsDeleted___, 0) = 0 and (' + @DiffClause + N') then
+	when matched and isnull(s.__$IsDeleted, 0) = 0 and (' + @DiffClause + N') then
 		update set ' + @UpdateClause + N'
-	when matched and isnull(s.___IsDeleted___, 0) = 1 then
+	when matched and isnull(s.__$IsDeleted, 0) = 1 then
 		delete;';
 		else
 			select @MergeBody = N'	merge ' + @TargetQuotedTableName + N' t
-	using (select * from inserted where isnull(___IsDeleted___, 0) = 0) s on ' + @JoinClause + N'
+	using (select * from inserted where isnull(__$IsDeleted, 0) = 0) s on ' + @JoinClause + N'
 	when not matched then
 		insert (' + @InsertCols + N')
 			values (' + @InsertVals + N')
@@ -656,14 +662,14 @@ end catch;';
 		if @DeleteBlock = N''
 			select @MergeBody = N'	merge ' + @TargetQuotedTableName + N' t
 	using inserted s on ' + @JoinClause + N'
-	when not matched and isnull(s.___IsDeleted___, 0) = 0 then
+	when not matched and isnull(s.__$IsDeleted, 0) = 0 then
 		insert (' + @InsertCols + N')
 			values (' + @InsertVals + N')
-	when matched and isnull(s.___IsDeleted___, 0) = 1 then
+	when matched and isnull(s.__$IsDeleted, 0) = 1 then
 		delete;';
 		else
 			select @MergeBody = N'	merge ' + @TargetQuotedTableName + N' t
-	using (select * from inserted where isnull(___IsDeleted___, 0) = 0) s on ' + @JoinClause + N'
+	using (select * from inserted where isnull(__$IsDeleted, 0) = 0) s on ' + @JoinClause + N'
 	when not matched then
 		insert (' + @InsertCols + N')
 			values (' + @InsertVals + N');';
