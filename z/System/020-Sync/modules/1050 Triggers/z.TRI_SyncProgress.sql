@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1050%20Triggers/z.TRI_SyncProgress.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.TRI_SyncProgress.md
+
+Records successful non-empty Sync runs in z.SyncHistory and updates SyncHistoryID.
+*/
 create or alter trigger z.TRI_SyncProgress on z.SyncProgress
 after insert, update
 as

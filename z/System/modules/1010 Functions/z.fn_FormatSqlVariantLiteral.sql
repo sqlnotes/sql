@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_FormatSqlVariantLiteral.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_formatsqlvariantliteral
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_FormatSqlVariantLiteral.md
 
 Formats a sql_variant value into a lossless, type-preserving T-SQL literal expression.
 */

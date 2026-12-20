@@ -121,7 +121,7 @@ erDiagram
     }
 ```
 
-- **Sequences**: `z.SeqSyncConfig` and `z.SeqSyncPublication` allocate positive `int` IDs (`1`–`2147483647`, no cycle). `z.SyncHistory.SyncHistoryID` uses the shared time-prefixed [`z.SeqGeneralID`](../../docs/reference/catalog.md#zseqgeneralid) formula on `PS_SchemaZPartitionGeneric` with row compression so `010-Partition` manages boundaries and retention.
+- **Sequences**: `z.SeqSyncConfig` and `z.SeqSyncPublication` allocate positive `int` IDs (`1`–`2147483647`, no cycle). `z.SyncHistory.SyncHistoryID` uses the shared time-prefixed [`z.SeqGeneralID`](../../docs/reference/z.SeqGeneralID.md) formula on `PS_SchemaZPartitionGeneric` with row compression so `010-Partition` manages boundaries and retention.
 - **Connections (`z.SyncConnection`)**: `ConnectionID = 1` (`local`) is reserved for the Sync configuration database (`ConnectionString is null` and `DatabaseName is null`). Non-local rows (`ConnectionID <> 1`) must set `DatabaseName` (same-instance DB), `ConnectionString` (remote server for Phase 2), or both (remote server with database override).
 
 | `ConnectionString` | `DatabaseName` | Resolved endpoint | Phase 1 (`z.usp_SyncOne`) | Phase 2 (External App) |
@@ -248,7 +248,7 @@ flowchart TD
     Snap --> TgtKind
     Custom --> TgtKind
 
-    TgtKind -- "Standard table copy with automatic MERGE" --> Iface["Generated v_<Table>_z_Interface view + INSTEAD OF INSERT trigger"]
+    TgtKind -- "Standard table copy with automatic MERGE" --> Iface["Generated v_{Table}_z_Interface view + INSTEAD OF INSERT trigger"]
     TgtKind -- "Set-based transform, aggregation, or partition switch" --> Stage["Plain staging table + PreBatch / PostBatch hooks"]
     TgtKind -- "Large historical backfill in bounded slices" --> Chunk["InitializationScript + Controller PostExecution loop"]
 ```

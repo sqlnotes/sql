@@ -1,6 +1,6 @@
 # z.usp_CopyUserPermission
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyUserPermission.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyUserPermission.sql)
 
 ## Purpose and behavior
 
@@ -70,7 +70,7 @@ Returns `(Ordinal, PartName, Definition)` when `@ShowPlan = 1`; emits no result 
 
 Native dependencies: `sys.all_objects`, `sys.assemblies`, `sys.asymmetric_keys`, `sys.certificates`, `sys.database_permissions`, `sys.database_principals`, `sys.database_role_members`, `sys.database_scoped_credentials`, `sys.databases`, `sys.external_languages`, `sys.fulltext_catalogs`, `sys.fulltext_stoplists`, `sys.registered_search_property_lists`, `sys.remote_service_bindings`, `sys.routes`, `sys.schemas`, `sys.service_contracts`, `sys.service_message_types`, `sys.services`, `sys.sp_executesql`, `sys.symmetric_keys`, `sys.types`, `sys.xml_schema_collections`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.
 
 ## Version constraint
 

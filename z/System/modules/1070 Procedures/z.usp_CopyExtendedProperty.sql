@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_CopyExtendedProperty.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/schema-copy.md#cross-database-metadata-copy-primitives
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_CopyExtendedProperty.md
 
 Scripts or copies non-system extended properties from a source database to a target
 database using z.fn_FormatSqlVariantLiteral and idempotent fn_listextendedproperty checks,

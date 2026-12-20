@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1020%20Views/z.v_SyncProgress.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.v_SyncProgress.md
+
+Joins Sync progress, config, publication, connection, filter, derived status, effective IsActive, and throughput metrics.
+*/
 create or alter view z.v_SyncProgress
 as
 select	c.ConfigID, c.Name, c.PublicationID, pub.Name PublicationName, f.Name FilterName,

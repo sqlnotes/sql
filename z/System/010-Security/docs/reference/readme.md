@@ -1,17 +1,29 @@
-# Security object index
+# Security reference
 
-[Subsystem](../readme.md) | [System](../../../docs/readme.md)
+[Security](../readme.md)
 
-Choose a `BuildQueryCopy` function when you want SQL scripts to review and apply separately. Choose a procedure when you want to repair existing user/login mappings or change server-role ownership directly. Each reference describes the inputs, returned information and scope of changes.
+Choose a script-generation function when you want SQL text to review and apply separately, a permission or principal copy procedure to synchronize security objects or preview a deployment plan, or a repair procedure to fix user-to-login mappings and server-role ownership directly. Start with [usage and examples](../usage.md) for practical workflows, and see [architecture and limitations](../architecture.md) for the execution model and operational boundaries.
 
-| Object | Documentation | Definition |
-| --- | --- | --- |
-| `z.fn_BuildQueryCopyLoginPermission` | [Reference](z.fn_BuildQueryCopyLoginPermission.md) | [SQL](../../modules/1010%20Functions/z.fn_BuildQueryCopyLoginPermission.sql) |
-| `z.fn_BuildQueryCopyLogin` | [Reference](z.fn_BuildQueryCopyLogin.md) | [SQL](../../modules/1010%20Functions/z.fn_BuildQueryCopyLogin.sql) |
-| `z.fn_BuildQueryCopyUserPermission` | [Reference](z.fn_BuildQueryCopyUserPermission.md) | [SQL](../../modules/1010%20Functions/z.fn_BuildQueryCopyUserPermission.sql) |
-| `z.usp_ChangeServerRoleOwnerToSA` | [Reference](z.usp_ChangeServerRoleOwnerToSA.md) | [SQL](../../modules/1070%20Procedures/z.usp_ChangeServerRoleOwnerToSA.sql) |
-| `z.usp_CopyDatabasePrincipal` | [Reference](z.usp_CopyDatabasePrincipal.md) | [SQL](../../modules/1070%20Procedures/z.usp_CopyDatabasePrincipal.sql) |
-| `z.usp_CopyObjectPermission` | [Reference](z.usp_CopyObjectPermission.md) | [SQL](../../modules/1070%20Procedures/z.usp_CopyObjectPermission.sql) |
-| `z.usp_CopyUserPermission` | [Reference](z.usp_CopyUserPermission.md) | [SQL](../../modules/1070%20Procedures/z.usp_CopyUserPermission.sql) |
-| `z.usp_FixOrphanUser` | [Reference](z.usp_FixOrphanUser.md) | [SQL](../../modules/1070%20Procedures/z.usp_FixOrphanUser.sql) |
-| `z.usp_RemapUserToLogin` | [Reference](z.usp_RemapUserToLogin.md) | [SQL](../../modules/1070%20Procedures/z.usp_RemapUserToLogin.sql) |
+## Script-Generation Functions
+
+| Object | Responsibility |
+| --- | --- |
+| [z.fn_BuildQueryCopyLogin](z.fn_BuildQueryCopyLogin.md) | Scripts SQL logins (with password hashes and SIDs), Windows logins/groups, and user-defined server roles |
+| [z.fn_BuildQueryCopyLoginPermission](z.fn_BuildQueryCopyLoginPermission.md) | Scripts explicit server-level permissions and server-role memberships for a login |
+| [z.fn_BuildQueryCopyUserPermission](z.fn_BuildQueryCopyUserPermission.md) | Scripts explicit database-level permissions and database-role memberships for one or all eligible principals |
+
+## Permission & Principal Copy Procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_CopyDatabasePrincipal](z.usp_CopyDatabasePrincipal.md) | Scripts or copies database roles, supported users, role memberships, and explicit role/schema ownership across same-instance databases |
+| [z.usp_CopyObjectPermission](z.usp_CopyObjectPermission.md) | Copies or previews explicit object/column permissions and optional ownership between schema-scoped objects |
+| [z.usp_CopyUserPermission](z.usp_CopyUserPermission.md) | Copies or previews database-scoped permissions, role memberships, and optional ownership between users or roles |
+
+## Login & Orphan-User Repair Procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_FixOrphanUser](z.usp_FixOrphanUser.md) | Remaps orphaned instance-authenticated SQL database users to matching same-named SQL logins |
+| [z.usp_RemapUserToLogin](z.usp_RemapUserToLogin.md) | Remaps database users to matching server logins using optional name-substitution rules |
+| [z.usp_ChangeServerRoleOwnerToSA](z.usp_ChangeServerRoleOwnerToSA.md) | Transfers ownership of user-defined server roles to `sa` |

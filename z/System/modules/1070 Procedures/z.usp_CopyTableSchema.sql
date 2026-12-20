@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_CopyTableSchema.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/procedures.md#zusp_copytableschema
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_CopyTableSchema.md
 
 Creates an empty table from source column, index and default definitions (within the same
 database or across databases on the same instance) or returns the generated statements for

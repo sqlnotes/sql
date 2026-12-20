@@ -11,7 +11,7 @@ Execution flow:
 1. Validates `@SourceTransactionIsolationLevel` (rejecting `'read uncommitted'`), `@BatchSize`, `@InitDeltaIntervalInSecond`, `@TableName`, `@PublicationName`, `@Replacement`, `@DatabaseName`, and the presence of the `ChangeTracking` `z.SyncFilter`.
 2. Validates that `@TableName` resolves to an existing user table with a non-timestamp primary key, no encrypted/CLR DML triggers, no column named `__$IsDeleted`, and no concurrent active `'Prepared'` swap on the same source table in the same database.
 3. Calls [z.usp_MoveEnsurePublication](z.usp_MoveEnsurePublication.md) to resolve or register the same-instance `z.SyncConnection` and resolve, validate, reactivate (when idle), or create the `z.SyncPublication`.
-4. Creates `@Replacement` in the same schema with all indexes via [`z.usp_CopyTableSchema`](../../../docs/reference/schema-copy.md) (applying `@FileGroupOrPartitionScheme` and `@DataCompression` overrides when supplied).
+4. Creates `@Replacement` in the same schema with all indexes via [`z.usp_CopyTableSchema`](../../../docs/reference/z.usp_CopyTableSchema.md) (applying `@FileGroupOrPartitionScheme` and `@DataCompression` overrides when supplied).
 5. Enables table-level Change Tracking on `@TableName` if not already enabled (database-level Change Tracking must already be enabled).
 6. Generates and deploys only the temporary `v_<Replacement>_z_Interface` view and `INSTEAD OF INSERT` trigger via `z.usp_SyncGenerateScripts`.
 7. Inserts the `ChangeTracking` `z.SyncConfig` row (`Param1` = quoted source table, `Param2` = quoted replacement table, `TargetObject` = quoted interface view) and seeds `z.SyncProgress` with `Param5 = N'Prepared'`.

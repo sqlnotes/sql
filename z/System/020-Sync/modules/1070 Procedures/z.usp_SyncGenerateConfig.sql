@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_SyncGenerateConfig.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_SyncGenerateConfig.md
+
+Generates or updates a z.SyncConfig row and refreshes stored target DDL scripts.
+*/
 create or alter procedure z.usp_SyncGenerateConfig
 (
 	@PublicationID int,

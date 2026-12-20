@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_IntToBase36.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_inttobase36
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_IntToBase36.md
 
 Encodes a nonnegative int as lowercase base 36, with optional six-character zero padding.
 */

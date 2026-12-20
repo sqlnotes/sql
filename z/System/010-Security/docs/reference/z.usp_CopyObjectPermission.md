@@ -1,6 +1,6 @@
 # z.usp_CopyObjectPermission
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyObjectPermission.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyObjectPermission.sql)
 
 ## Purpose and behavior
 
@@ -50,4 +50,4 @@ Returns `(Ordinal, PartName, Definition)` when `@ShowPlan = 1`; emits no result 
 
 Native dependencies: `sys.databases`, `sys.objects`, `sys.schemas`, `sys.database_permissions`, `sys.sp_executesql`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

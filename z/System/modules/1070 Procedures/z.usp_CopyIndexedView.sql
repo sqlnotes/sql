@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_CopyIndexedView.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/schema-copy.md#cross-database-metadata-copy-primitives
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_CopyIndexedView.md
 
 Scripts or copies indexed views (schema-bound view definition, unique clustered index,
 nonclustered indexes, per-partition compression, and disabled index states) from a source

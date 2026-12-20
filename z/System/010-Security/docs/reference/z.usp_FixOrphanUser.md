@@ -1,6 +1,6 @@
 # z.usp_FixOrphanUser
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_FixOrphanUser.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_FixOrphanUser.sql)
 
 ## Purpose and behavior
 
@@ -22,4 +22,4 @@ No defined result set. Requires permission to alter selected users and visibilit
 
 Native dependencies: `sys.database_principals`, `sys.server_principals`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

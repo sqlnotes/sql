@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_CopySqlModule.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/schema-copy.md#cross-database-metadata-copy-primitives
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_CopySqlModule.md
 
 Scripts or copies dependency-ordered views, functions, stored procedures, indexed views
 (delegated to z.usp_CopyIndexedView in topological order when @IncludeIndexedViews = 1),

@@ -1,6 +1,6 @@
 # z.fn_BuildQueryCopyUserPermission
 
-[Security](../readme.md) | [Source](../../modules/1010%20Functions/z.fn_BuildQueryCopyUserPermission.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1010%20Functions/z.fn_BuildQueryCopyUserPermission.sql)
 
 ## Purpose and behavior
 
@@ -23,7 +23,7 @@ Returns `Ordinal int`, `Type varchar(100)` and `SQL nvarchar(max)`. `Type` descr
 
 Native dependencies: `sys.assemblies`, `sys.asymmetric_keys`, `sys.certificates`, `sys.database_permissions`, `sys.database_principals`, `sys.database_role_members`, `sys.database_scoped_credentials`, `sys.external_languages`, `sys.fulltext_catalogs`, `sys.fulltext_stoplists`, `sys.registered_search_property_lists`, `sys.remote_service_bindings`, `sys.routes`, `sys.service_contracts`, `sys.service_message_types`, `sys.services`, `sys.symmetric_keys`, `sys.types`, `sys.xml_schema_collections`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.
 
 ## Version constraint
 

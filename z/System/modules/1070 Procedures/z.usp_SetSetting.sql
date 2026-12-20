@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_SetSetting.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/settings.md
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_SetSetting.md
 
 Sets a named text value, skips an identical value, or removes the setting when the value is null.
 */

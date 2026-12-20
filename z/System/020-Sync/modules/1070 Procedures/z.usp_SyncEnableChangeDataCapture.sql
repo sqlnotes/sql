@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_SyncEnableChangeDataCapture.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_SyncEnableChangeDataCapture.md
+
+Enables Change Data Capture on a database and table with the SchemaZSync prefix.
+*/
 create or alter procedure z.usp_SyncEnableChangeDataCapture
 (
 	@DatabaseName nvarchar(128) = null,

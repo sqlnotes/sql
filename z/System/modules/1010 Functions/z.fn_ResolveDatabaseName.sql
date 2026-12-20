@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_ResolveDatabaseName.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_resolvedatabasename
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_ResolveDatabaseName.md
 
 Resolves a database name parameter to an existing online accessible database name on the
 local instance using strict null-only defaulting and bracketed-first resolution.

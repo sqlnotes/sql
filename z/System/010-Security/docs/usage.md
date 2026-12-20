@@ -1,6 +1,6 @@
 # Security usage
 
-[Subsystem](readme.md) | [Object reference](reference/readme.md)
+[Security](readme.md) | [Architecture](architecture.md) | [Object reference](reference/readme.md)
 
 ## Preview login and permission scripts
 

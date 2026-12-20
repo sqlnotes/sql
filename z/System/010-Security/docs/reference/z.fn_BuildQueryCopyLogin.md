@@ -1,6 +1,6 @@
 # z.fn_BuildQueryCopyLogin
 
-[Security](../readme.md) | [Source](../../modules/1010%20Functions/z.fn_BuildQueryCopyLogin.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1010%20Functions/z.fn_BuildQueryCopyLogin.sql)
 
 ## Purpose and behavior
 
@@ -23,4 +23,4 @@ Returns `ServerPrincipalID`, `LoginName`, `LoginType` and `SQL`. Review the `SQL
 
 Native dependencies: `sys.server_principals`, `sys.sql_logins`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

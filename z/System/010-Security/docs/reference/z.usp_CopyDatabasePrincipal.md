@@ -1,6 +1,6 @@
 # z.usp_CopyDatabasePrincipal
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyDatabasePrincipal.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CopyDatabasePrincipal.sql)
 
 ## Purpose and behavior
 

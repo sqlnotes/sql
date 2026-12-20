@@ -36,7 +36,7 @@ Performs atomic `ALL`-table lossless cutover for a `MoveFileGroup` campaign insi
 
 - **Transaction ownership**: Sets `NOCOUNT, XACT_ABORT ON`. Requires an active caller-initiated transaction (`@@trancount > 0`) when `@ShowPlan = 0`, uses an internal `SAVE TRANSACTION` (`z_usp_MoveFileGroupCutover`), and never opens, commits, or rolls back the outer transaction.
 - **Isolation level**: Requires `READ COMMITTED`, `REPEATABLE READ`, or `SERIALIZABLE` when `@ShowPlan = 0`.
-- **Blocking**: Same locking and optional [`z.usp_RemoveBlocker`](../../../docs/reference/remove-blocker.md) guidance as [z.usp_MoveTableCutover](z.usp_MoveTableCutover.md).
+- **Blocking**: Same locking and optional [`z.usp_RemoveBlocker`](../../../docs/reference/z.usp_RemoveBlocker.md) guidance as [z.usp_MoveTableCutover](z.usp_MoveTableCutover.md).
 - **Permissions**: Requires `DROP PARTITION SCHEME` (or `ALTER ANY DATASPACE` / `CONTROL` / `db_owner` when `@DropBackupTable = 1` drops unused schemes) plus all permissions required by [z.usp_MoveTableCutover](z.usp_MoveTableCutover.md).
 
 ## Example

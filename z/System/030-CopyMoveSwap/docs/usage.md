@@ -181,7 +181,7 @@ end catch;
 
 **Notes**:
 - `z.usp_MoveTablePrepare` may be called outside a transaction (recommended for multi-table campaigns so `ALTER TABLE ... ENABLE CHANGE_TRACKING` `Sch-M` locks stay brief per table) or inside an outer transaction for all-or-nothing rollback.
-- If concurrent sessions may block `TABLOCKX` during `z.usp_MoveTableCutover`, you may optionally call [`z.usp_RemoveBlocker`](../../docs/reference/remove-blocker.md) immediately before `BEGIN TRAN` in the same batch (requires SQL Server Agent and terminates blocking user sessions, rolling back their open work).
+- If concurrent sessions may block `TABLOCKX` during `z.usp_MoveTableCutover`, you may optionally call [`z.usp_RemoveBlocker`](../../docs/reference/z.usp_RemoveBlocker.md) immediately before `BEGIN TRAN` in the same batch (requires SQL Server Agent and terminates blocking user sessions, rolling back their open work).
 - `z.usp_MoveTableCleanup` never disables Change Tracking; disable table-level Change Tracking manually afterward if no longer needed.
 
 ## Pattern 3: Online filegroup migration (`z.usp_MoveFileGroup*`)

@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_SqlVariantToBigint.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_SqlVariantToBigint.md
+
+Safely converts a sql_variant value to bigint for numeric, string, and up to 8-byte binary inputs.
+*/
 create or alter function z.fn_SqlVariantToBigint(@Value sql_variant)
 returns bigint
 as

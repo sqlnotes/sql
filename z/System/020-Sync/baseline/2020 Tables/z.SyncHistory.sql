@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/baseline/2020%20Tables/z.SyncHistory.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.SyncHistory.md
+
+Stores partitioned Sync run history for successful transfers delivering one or more rows.
+*/
 if object_id('z.SyncHistory', 'U') is null
 begin
 	create table z.SyncHistory

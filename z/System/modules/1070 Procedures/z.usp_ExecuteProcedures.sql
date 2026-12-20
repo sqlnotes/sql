@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_ExecuteProcedures.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/procedures.md#zusp_executeprocedures
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_ExecuteProcedures.md
 
 Lists matching procedures in selected databases before executing them, skipping procedures held by another worker.
 */

@@ -52,7 +52,7 @@ Execution flow:
 
 - **Transaction ownership**: Sets `NOCOUNT, XACT_ABORT ON`. Requires an active caller-initiated transaction (`@@trancount > 0`) when `@ShowPlan = 0`, uses an internal `SAVE TRANSACTION` (`z_usp_MoveTableCutover`), and never opens, commits, or rolls back the outer transaction.
 - **Isolation level**: Requires `READ COMMITTED`, `REPEATABLE READ`, or `SERIALIZABLE` when `@ShowPlan = 0`.
-- **Blocking and lock timeout**: Does not accept lock-timeout parameters or modify `SET LOCK_TIMEOUT`. If concurrent sessions may block `TABLOCKX`, callers may optionally run [`z.usp_RemoveBlocker`](../../../docs/reference/remove-blocker.md) immediately before `BEGIN TRAN` in the same batch (requires SQL Server Agent and terminates blocking user sessions).
+- **Blocking and lock timeout**: Does not accept lock-timeout parameters or modify `SET LOCK_TIMEOUT`. If concurrent sessions may block `TABLOCKX`, callers may optionally run [`z.usp_RemoveBlocker`](../../../docs/reference/z.usp_RemoveBlocker.md) immediately before `BEGIN TRAN` in the same batch (requires SQL Server Agent and terminates blocking user sessions).
 - **Indexed views**: Tables referenced by `WITH SCHEMABINDING` indexed views must have those indexed views dropped beforehand and recreated afterward inside the same caller transaction around `z.usp_MoveTableCutover`.
 - **Permissions**: Requires all swap permissions from [z.usp_SwapTable](z.usp_SwapTable.md) / [z.usp_SwapTables](z.usp_SwapTables.md), plus `EXECUTE` on `z.usp_SyncOne`, `z.usp_CopyObjectPermission`, and `z.usp_AcquireSemaphore`, and update permissions on `z.SyncConfig` and `z.SyncProgress`.
 

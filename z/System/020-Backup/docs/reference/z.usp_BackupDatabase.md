@@ -149,7 +149,7 @@ exec z.usp_BackupDatabase @Databases = N'Sales',
     @BackupFileNameFormat = N'{DatabaseName}_{yyyyMMdd}_{HHmmss}_{ffffff}';
 ```
 
-[z.fn_StandardizeFileName](../../../docs/reference/functions.md#zfn_standardizefilename)
+[z.fn_StandardizeFileName](../../../docs/reference/z.fn_StandardizeFileName.md)
 standardizes the path components and the rendered filename before the backup
 extension is added. SQL Server and the destination determine accepted path and
 filename lengths.

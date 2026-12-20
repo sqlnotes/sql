@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_SyncGetTableSchema.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_SyncGetTableSchema.md
+
+Reads column and leading rowstore index metadata for a same-instance table.
+*/
 create or alter procedure z.usp_SyncGetTableSchema
 (
 	@DatabaseName nvarchar(128) = null,

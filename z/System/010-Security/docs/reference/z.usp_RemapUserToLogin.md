@@ -1,6 +1,6 @@
 # z.usp_RemapUserToLogin
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_RemapUserToLogin.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_RemapUserToLogin.sql)
 
 ## Purpose and behavior
 
@@ -27,4 +27,4 @@ No defined result set. Requires ALTER USER authority and metadata visibility. Fo
 
 Native dependencies: `sys.database_principals`, `sys.server_principals`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

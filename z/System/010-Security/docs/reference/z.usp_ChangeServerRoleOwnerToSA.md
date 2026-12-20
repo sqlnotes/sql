@@ -1,6 +1,6 @@
 # z.usp_ChangeServerRoleOwnerToSA
 
-[Security](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_ChangeServerRoleOwnerToSA.sql)
+[Security](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_ChangeServerRoleOwnerToSA.sql)
 
 ## Purpose and behavior
 
@@ -22,4 +22,4 @@ No defined result set. Requires native authority to alter selected server-role o
 
 Native dependencies: `sys.server_principals`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture](../architecture.md) and [operational limits](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

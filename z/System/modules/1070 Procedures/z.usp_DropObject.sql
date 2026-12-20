@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_DropObject.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/procedures.md#zusp_dropobject
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_DropObject.md
 
 Resolves a named current-database object and executes the DROP statement for its supported
 object type.

@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_CopyTableIdentity.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/schema-copy.md#cross-database-metadata-copy-primitives
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_CopyTableIdentity.md
 
 Synchronizes IDENTITY current values from tables in a source database to matching tables
 in a target database using overflow-proof decimal(38, 0) calculations and clean unguarded

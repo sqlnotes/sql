@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_GetFullErrorJson.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_getfullerrorjson
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_GetFullErrorJson.md
 
 Returns the current CATCH error context as a JSON object.
 */

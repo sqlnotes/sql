@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_SyncDisableChangeTracking.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_SyncDisableChangeTracking.md
+
+Disables Change Tracking on a Sync source table.
+*/
 create or alter procedure z.usp_SyncDisableChangeTracking
 (
 	@DatabaseName nvarchar(128) = null,

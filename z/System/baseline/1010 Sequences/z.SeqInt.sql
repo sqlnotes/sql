@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/baseline/1010%20Sequences/z.SeqInt.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/catalog.md#zseqint
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.SeqInt.md
 
 Allocates positive int identifiers without cycling.
 */

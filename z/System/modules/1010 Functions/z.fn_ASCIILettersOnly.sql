@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_ASCIILettersOnly.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_asciilettersonly
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_ASCIILettersOnly.md
 
 Removes non-ASCII-letter characters from varchar input using byte translation.
 */

@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_SyncGenerateScripts.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_SyncGenerateScripts.md
+
+Generates four additive target DDL scripts for a Sync table without executing them.
+*/
 create or alter procedure z.usp_SyncGenerateScripts
 (
 	@FullTableName nvarchar(520),

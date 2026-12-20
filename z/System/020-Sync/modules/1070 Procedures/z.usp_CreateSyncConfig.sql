@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_CreateSyncConfig.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_CreateSyncConfig.md
+
+Upserts z.SyncConfig, reconciles z.SyncConfigEvent lifecycle scripts, and optionally clears progress.
+*/
 create or alter procedure z.usp_CreateSyncConfig
 (
 	@PublicationID int = null output,

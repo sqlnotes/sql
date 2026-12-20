@@ -1,3 +1,12 @@
+/*
+Author: John Huang
+Author blog: https://www.sqlnotes.info/
+Repository: https://github.com/sqlnotes/sql
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/modules/1070%20Procedures/z.usp_DataInitialization_SyncFilter.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Sync/docs/reference/z.usp_DataInitialization_SyncFilter.md
+
+Seeds the ten built-in Sync filter definitions (FilterID 1-10) during System post.
+*/
 create or alter procedure z.usp_DataInitialization_SyncFilter
 as
 begin

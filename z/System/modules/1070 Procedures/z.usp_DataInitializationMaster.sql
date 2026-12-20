@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_DataInitializationMaster.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/procedures.md#zusp_datainitializationmaster
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_DataInitializationMaster.md
 
 Executes matching data-initialization procedures in name order for a selected schema or all
 schemas.

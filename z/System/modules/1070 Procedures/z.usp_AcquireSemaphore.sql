@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1070%20Procedures/z.usp_AcquireSemaphore.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/procedures.md#zusp_acquiresemaphore
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.usp_AcquireSemaphore.md
 
 Acquires a slot in a named capacity-limited semaphore using application locks.
 */

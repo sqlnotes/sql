@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1020%20Views/z.v_DefaultConstraints.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/catalog.md#catalog-views
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.v_DefaultConstraints.md
 
 Exposes default-constraint definitions, parent columns and expected conventional names.
 */

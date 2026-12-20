@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/modules/1010%20Functions/z.fn_GetColumnReferencesFromQueryPlan.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/functions.md#zfn_getcolumnreferencesfromqueryplan
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/docs/reference/z.fn_GetColumnReferencesFromQueryPlan.md
 
 Extracts distinct non-null database, schema, object and column references from execution-plan
 XML ColumnReference nodes.
