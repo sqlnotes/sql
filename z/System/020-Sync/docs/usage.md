@@ -2,7 +2,7 @@
 
 [Sync](readme.md) · [Architecture and limitations](architecture.md) · [Framework reference](reference/readme.md)
 
-Sync supports both **generated table replication** and **hand-authored ETL pipelines**. Today, `z.usp_SyncOne` executes transfers within the same database or across databases on the same SQL Server instance. When the external Sync application is available, the same tables, configs, filters, and lifecycle hooks will run cross-server synchronization without changing your metadata.
+Sync supports both **generated table replication** and **hand-authored ETL pipelines**. Today, `z.usp_SyncOne` executes a single config and `z.usp_SyncPublication` executes all active configs in a publication within the same database or across databases on the same SQL Server instance. When the external Sync application is available, the same tables, configs, filters, and lifecycle hooks will run cross-server synchronization without changing your metadata.
 
 ## Pattern 1: Generated Change Tracking replication (same-instance quick start)
 
@@ -35,6 +35,9 @@ exec z.usp_SyncOne @ConfigID = @ConfigID;
 
 -- 5. Subsequent calls apply only incremental inserts, updates, and deletes
 exec z.usp_SyncOne @ConfigID = @ConfigID;
+
+-- Or run all active configs in the publication concurrently
+exec z.usp_SyncPublication @PublicationID = @PublicationID;
 
 -- 6. Inspect current status and non-empty run history
 select ConfigName, Status, IsActive, IsInitializationCompleted, TotalRows, BatchCount, CurrentError
@@ -264,7 +267,7 @@ exec z.usp_SyncDeployTarget @PublicationID = @PublicationID;
 
 ## Preparing for cross-server synchronization (Phase 2)
 
-Today, **`z.usp_SyncOne` copies data strictly within the local SQL Server instance** (same database or cross-database on the same instance). You can already model remote endpoints in `z.SyncConnection`:
+Today, **`z.usp_SyncOne` and `z.usp_SyncPublication` copy data strictly within the local SQL Server instance** (same database or cross-database on the same instance). You can already model remote endpoints in `z.SyncConnection`:
 
 ```sql
 -- Example Phase 2 connection registrations (for the upcoming external Sync application)
@@ -274,5 +277,5 @@ values
 	(11, N'WarehouseServer',  N'Server=tcp:dw-sql-01,1433;Encrypt=True;...', N'EnterpriseDW', N'Remote warehouse target');
 ```
 
-- Calling `z.usp_SyncOne` on a publication whose source or target connection has a non-null `ConnectionString` raises error `50000` (`Use the Sync application for a config with a remote source or target connection.`).
+- Calling `z.usp_SyncOne` or `z.usp_SyncPublication` on a publication whose source or target connection has a non-null `ConnectionString` raises error `50000`.
 - When the external Sync application is released, it will execute configs referencing these remote `z.SyncConnection` rows across separate Controller, Source, and Target servers using the exact same `z.SyncPublication`, `z.SyncConfig`, `z.SyncConfigEvent`, `z.SyncFilter`, and `z.SyncProgress` contracts—and will apply `SourceTransactionIsolationLevel` strictly to the source connection.

@@ -41,6 +41,7 @@ Choose an object below to configure connections, publications, configs, lifecycl
 | [z.usp_CreateSyncPublisher](z.usp_CreateSyncPublisher.md) | Creates or retrieves a `z.SyncPublication` row |
 | [z.usp_CreateSyncConfig](z.usp_CreateSyncConfig.md) | Upserts `z.SyncConfig`, reconciles up to 12 `z.SyncConfigEvent` scripts, and optionally clears progress |
 | [z.usp_SyncOne](z.usp_SyncOne.md) | Runs a same-instance Sync config end-to-end with semaphore locking, filter evaluation, target deploy, copy (with optional interleaved deltas during initialization), and progress logging |
+| [z.usp_SyncPublication](z.usp_SyncPublication.md) | Runs `z.usp_SyncOne` across all active configs in a same-instance publication using separate WorkerPool groups for initialization and incremental tasks |
 | [z.usp_SyncCleanup](z.usp_SyncCleanup.md) | Cleans up leftover session semaphore locks, `SESSION_CONTEXT`, and `@@spid`-owned `Running` progress on an open connection after client cancellation |
 | [z.usp_SyncEvaluateFilter](z.usp_SyncEvaluateFilter.md) | Runs a config's `z.SyncFilter.Script` on the same-instance source database and outputs updated parameters (supports `@EvaluateAsDelta = 1`) |
 | [z.usp_SyncCopy](z.usp_SyncCopy.md) | Runs lifecycle hooks, sets `SESSION_CONTEXT`, validates source columns, and copies data in batches (with optional periodic interleaved deltas during initialization) or a single batch |

@@ -2,7 +2,7 @@
 
 [Sync](readme.md) · [Usage and ETL patterns](usage.md) · [Framework reference](reference/readme.md)
 
-Sync separates **ETL metadata** (connections, publications, configs, filters, lifecycle hooks, target DDL, and progress) from **execution**. Today, the SQL runtime (`z.usp_SyncOne`) executes transfers directly inside one SQL Server instance. The same schema is built so that an upcoming external Sync application can execute transfers across separate SQL Server instances without changing your configs or progress tables.
+Sync separates **ETL metadata** (connections, publications, configs, filters, lifecycle hooks, target DDL, and progress) from **execution**. Today, the SQL runtime (`z.usp_SyncOne` and `z.usp_SyncPublication`) executes transfers directly inside one SQL Server instance. The same schema is built so that an upcoming external Sync application can execute transfers across separate SQL Server instances without changing your configs or progress tables.
 
 ## Two-phase execution topology
 
@@ -26,7 +26,7 @@ flowchart TB
     P1Meta -. "Same tables, filters, events, and progress API" .-> P2Meta
 ```
 
-- **Phase 1 (available now)**: `z.usp_SyncOne` runs inside the Sync metadata database and copies data within the same database (`ConnectionID = 1`, `local`) or between databases on the same SQL Server instance (`ConnectionString is null`, `DatabaseName` set). Linked servers are never used; `z.usp_SyncOne` raises error `50000` if either endpoint specifies a `ConnectionString`.
+- **Phase 1 (available now)**: `z.usp_SyncOne` runs inside the Sync metadata database and copies data within the same database (`ConnectionID = 1`, `local`) or between databases on the same SQL Server instance (`ConnectionString is null`, `DatabaseName` set). `z.usp_SyncPublication` orchestrates `z.usp_SyncOne` across all active configs of a publication in one pass (ignoring `SyncIntervalInSecond`, preventing overlapping runs via `z.SyncPublication:<PublicationID>`, and running separate `Init` and `Incr` `010-Jobs` WorkerPool groups capped at `MaxInitializationTasks` and `MaxIncrementalTasks`). Linked servers are never used; both procedures raise error `50000` if either endpoint specifies a `ConnectionString`.
 - **Phase 2 (planned)**: Once the external Sync application is available, it will read the same `z.SyncConnection`, `z.SyncPublication`, `z.SyncConfig`, `z.SyncConfigEvent`, `z.SyncFilter`, and `z.SyncSubscriptionInitializationScript` tables and write progress through `z.usp_UpdateSyncProgress`. That enables cross-server synchronization across up to three independent SQL Server instances (`Controller`, `Source`, and `Target`).
 
 ## Metadata and state data model
@@ -313,7 +313,7 @@ All dynamic scripts (`z.SyncFilter.Script`, `InitializationScript`, `FilteredScr
 - **CDC init permission**: Filter `3` (`ChangeDataCapture`) reads `sys.dm_db_log_stats(db_id())`, which requires `VIEW DATABASE STATE` (or `VIEW DATABASE PERFORMANCE STATE` on SQL Server 2022+).
 - **Same-physical-table caution**: Generated target DDL is additive and never drops the target table, but callers must still verify that source and destination resolve to different physical tables before running generated configs.
 - **Plain-text connection strings**: `z.SyncConnection.ConnectionString` stores connection strings as plain `nvarchar(max)` without built-in encryption. Restrict permissions on `z.SyncConnection` accordingly.
-- **Unenforced interval in Phase 1**: `z.SyncPublication.SyncIntervalInSecond` is stored for scheduling metadata but is not yet enforced by `z.usp_SyncOne`.
+- **Unenforced interval in Phase 1**: `z.SyncPublication.SyncIntervalInSecond` is stored for scheduling metadata but is not enforced by `z.usp_SyncOne` or `z.usp_SyncPublication`.
 - **Alternate primary key immutability**: Columns passed to `@AlternatePrimaryKey` must be immutable for the lifetime of a row; updating an alternate key value at the source can cause error `2627` on target `MERGE`.
 - **Unique-key conflict deletes**: Opt-in pre-merge `DELETE` helpers in generated `TRI_v_<Table>_z_Interface` triggers can conflict with manually added target foreign keys (`NO ACTION` error `547` or unintended `CASCADE`/`SET NULL`), fire `DELETE` + `INSERT` instead of `UPDATE` on base-table triggers, or create a temporary visibility gap during partial failures. Review before uncommenting.
 - **Reserved delete-marker column (`__$IsDeleted`)**: Generated `v_<Table>_z_Interface` views, triggers, and source scripts append a literal `__$IsDeleted` delete-marker column without collision renaming; source tables that already contain a column named `__$IsDeleted` are not supported by generated configs or scripts.

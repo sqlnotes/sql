@@ -5,37 +5,62 @@ Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/010-Jobs/modules/1070%20Procedures/z.usp_WorkerPoolStart.sql
 Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Jobs/docs/architecture.md#worker-pools
 
-Creates and starts temporary SQL Server Agent worker jobs for an action, waits until they finish, and cleans up.
+Creates and starts temporary SQL Server Agent worker jobs for an action (optionally scoped to a group) and optionally waits until they finish and cleans up.
 */
 create or alter procedure z.usp_WorkerPoolStart
 (
 	@ActionID uniqueidentifier,
-	@WorkerCount int
+	@WorkerCount int,
+	@Group nvarchar(20) = null,
+	@Wait bit = 1
 )
 as
 begin
 	set nocount, xact_abort on;
 	if @@trancount > 0 or @@options & 2 = 2
 		throw 50000, 'Starting a worker pool requires no transaction and implicit transactions off.', 1;
+
+	declare	@CleanGroup nvarchar(20) = nullif(trim(@Group), N'');
+	select	@Wait = isnull(@Wait, 1);
+
 	if @ActionID is null
 	begin
 		set context_info 0x;
 		throw 50000, '@ActionID must not be null.', 1;
-	end
+	end;
 	if @WorkerCount is null or @WorkerCount <= 0
 	begin
 		set context_info 0x;
+		begin try
+			exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
+		end try
+		begin catch
+			if @@trancount > 0
+				rollback;
+		end catch;
 		throw 50000, '@WorkerCount must be positive.', 1;
-	end
+	end;
+	if @CleanGroup is not null and @CleanGroup collate Latin1_General_100_BIN2 like N'%[^0-9A-Za-z-]%'
+	begin
+		set context_info 0x;
+		begin try
+			exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
+		end try
+		begin catch
+			if @@trancount > 0
+				rollback;
+		end catch;
+		throw 50000, '@Group may contain only ASCII letters, digits, and hyphens.', 1;
+	end;
 
 	declare	@ActionHex char(32) = lower(convert(char(32), convert(binary(16), @ActionID), 2)),
 			@ParentContext varbinary(128) = z.fn_WorkerPoolParentContext(@ActionID),
-			@TaskPrefix sysname, @JobNamePrefix nvarchar(60), @ServiceName nvarchar(255), @Command nvarchar(max),
-			@TaskCount int, @EffectiveWorkerCount int, @WorkerNumber int = 1, @JobID uniqueidentifier,
-			@IdleChecks int = 0;
+			@GroupSegment nvarchar(21) = isnull(@CleanGroup + N'_', N''),
+			@TaskPrefix sysname, @JobNamePrefix nvarchar(80), @ServiceName nvarchar(255), @Command nvarchar(max),
+			@TaskCount int, @EffectiveWorkerCount int, @WorkerNumber int = 1, @JobID uniqueidentifier;
 
-	select	@TaskPrefix = N'usp_WorkerPool_' + @ActionHex + N'_Task_',
-			@JobNamePrefix = N'WorkerPool_' + @ActionHex + N'_';
+	select	@TaskPrefix = N'usp_WorkerPool_' + @ActionHex + N'_Task_' + @GroupSegment,
+			@JobNamePrefix = N'WorkerPool_' + @ActionHex + N'_' + @GroupSegment;
 
 	select	@TaskCount = count(*)
 	from sys.procedures p
@@ -45,7 +70,8 @@ begin
 
 	if @TaskCount = 0
 	begin
-		set context_info 0x;
+		if @Wait = 1
+			set context_info 0x;
 		return;
 	end;
 
@@ -60,9 +86,11 @@ begin
 	set context_info @ParentContext;
 
 	begin try
-		if @EffectiveWorkerCount = 1
+		if @Wait = 1 and @EffectiveWorkerCount = 1
 		begin
-			exec z.usp_WorkerPoolExecutor @ActionID = @ActionID;
+			exec z.usp_WorkerPoolExecutor @ActionID = @ActionID, @Group = @CleanGroup;
+			set context_info 0x;
+			exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
 		end
 		else
 		begin
@@ -71,11 +99,13 @@ begin
 			if z.fn_IsSQLAgentRunning() <> 1
 				throw 50000, 'SQL Server Agent is not running or is not visible to this caller.', 1;
 
-			select	@Command = N'exec z.usp_WorkerPoolExecutor @ActionID = N''' + convert(nvarchar(36), @ActionID) + N''';';
+			select	@Command = N'exec z.usp_WorkerPoolExecutor @ActionID = N''' + convert(nvarchar(36), @ActionID) + N''''
+								+ isnull(N', @Group = N''' + replace(@CleanGroup, N'''', N'''''') + N'''', N'')
+								+ N';';
 			while @WorkerNumber <= @EffectiveWorkerCount
 			begin
 				select	@ServiceName = @JobNamePrefix + convert(nvarchar(11), @WorkerNumber), @JobID = null;
-				exec z.usp_CreateServiceJob @Name = @ServiceName, @Command = @Command, @Description = N'Temporary Schema Z worker pool job.', 
+				exec z.usp_CreateServiceJob @Name = @ServiceName, @Command = @Command, @Description = N'Temporary Schema Z worker pool job.',
 											@CreateSchedule = 0, @DeleteAfterExecution = 3, @SetJobOwnerToSA = 0, @JobID = @JobID output;
 				insert into @Jobs (WorkerNumber, JobID) values (@WorkerNumber, @JobID);
 				select	@WorkerNumber += 1;
@@ -101,32 +131,9 @@ begin
 			close cStart;
 			deallocate cStart;
 
-			waitfor delay '00:00:01.000';
-
-			while 1 = 1
-			begin
-				delete w
-				from @Jobs w
-				where not exists (select 1 from msdb.dbo.sysjobs j where j.job_id = w.JobID);
-
-				if not exists (select 1 from @Jobs)
-					break;
-
-				if exists (select 1 from @Jobs w where z.fn_IsSQLJobRunning(w.JobID) = 1)
-					select	@IdleChecks = 0;
-				else
-				begin
-					select	@IdleChecks += 1;
-					if @IdleChecks >= 3
-						break;
-				end;
-
-				waitfor delay '00:00:01';
-			end;
+			if @Wait = 1
+				exec z.usp_WorkerPoolWait @ActionID = @ActionID;
 		end;
-
-		set context_info 0x;
-		exec z.usp_WorkerPoolCleanup @ActionID = @ActionID;
 	end try
 	begin catch
 		if @@trancount > 0

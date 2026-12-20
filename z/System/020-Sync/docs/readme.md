@@ -12,7 +12,7 @@ Sync provides metadata-driven initial loads, incremental data transfers, additiv
 
 Sync is designed around a shared SQL metadata and execution contract in two phases:
 
-- **Phase 1 (available now — `z.usp_SyncOne`)**: SQL procedures run directly inside SQL Server to synchronize data **within the same database or between databases on the same SQL Server instance**. Linked servers are not used; `z.usp_SyncOne` rejects connections that specify a remote `ConnectionString`.
+- **Phase 1 (available now — `z.usp_SyncOne`, `z.usp_SyncPublication`)**: SQL procedures run directly inside SQL Server to synchronize data **within the same database or between databases on the same SQL Server instance**. `z.usp_SyncPublication` fans out `z.usp_SyncOne` across all active configs in a publication using the `010-Jobs` WorkerPool with separate initialization and incremental pools bounded by `MaxInitializationTasks` and `MaxIncrementalTasks`. Linked servers are not used; both procedures reject connections that specify a remote `ConnectionString`.
 - **Phase 2 (planned — external Sync application)**: A separate external Sync application will consume the exact same `z.SyncConnection`, `z.SyncPublication`, `z.SyncConfig`, `z.SyncConfigEvent`, `z.SyncFilter`, `z.SyncSubscriptionInitializationScript`, and `z.SyncProgress` contracts to support **cross-server synchronization** across separate Controller, Source, and Target SQL Server instances.
 
 This module installs the generic framework, seeds the `local` connection (`ConnectionID = 1`) and ten built-in filters (`FilterID` `1`–`10`), and creates no publications or table configs automatically. Applications own their publications, configs, custom queries, and target objects.

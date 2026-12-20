@@ -9,7 +9,8 @@ Claims and executes generated task procedures for an active WorkerPool action.
 */
 create or alter procedure z.usp_WorkerPoolExecutor
 (
-	@ActionID uniqueidentifier
+	@ActionID uniqueidentifier,
+	@Group nvarchar(20) = null
 )
 as
 begin
@@ -20,7 +21,11 @@ begin
 	if @ActionID is null
 		return;
 
-	declare	@TaskProcedurePrefix sysname = N'usp_WorkerPool_' + lower(convert(char(32), convert(binary(16), @ActionID), 2)) + N'_Task_',
+	declare	@CleanGroup nvarchar(20) = nullif(trim(@Group), N'');
+	if @CleanGroup is not null and @CleanGroup collate Latin1_General_100_BIN2 like N'%[^0-9A-Za-z-]%'
+		throw 50000, '@Group may contain only ASCII letters, digits, and hyphens.', 1;
+
+	declare	@TaskProcedurePrefix sysname = N'usp_WorkerPool_' + lower(convert(char(32), convert(binary(16), @ActionID), 2)) + N'_Task_' + isnull(@CleanGroup + N'_', N''),
 			@TaskObjectID int, @TaskName sysname, @TaskProcedure nvarchar(262), @DropSql nvarchar(300),
 			@SemaphoreName nvarchar(200), @SemaphoreSlot int = 0;
 

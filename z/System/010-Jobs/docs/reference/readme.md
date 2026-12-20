@@ -34,5 +34,6 @@ Use the creation procedures to define jobs and schedules, the lifecycle procedur
 | `z.usp_WorkerPoolExecutor` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolExecutor.sql) |
 | `z.usp_WorkerPoolGetNames` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolGetNames.sql) |
 | `z.usp_WorkerPoolStart` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolStart.sql) |
+| `z.usp_WorkerPoolWait` | [Architecture](../architecture.md#worker-pools) | [SQL](../../modules/1070%20Procedures/z.usp_WorkerPoolWait.sql) |
 | `z.v_ServiceJobs` | [Reference](supporting-objects.md#zv_servicejobs) | [SQL](../../modules/1020%20Views/z.v_ServiceJobs.sql) |
 | `z.v_ServiceJobsWithSchedule` | [Reference](supporting-objects.md#zv_servicejobswithschedule) | [SQL](../../modules/1020%20Views/z.v_ServiceJobsWithSchedule.sql) |
