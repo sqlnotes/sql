@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1070%20Procedures/z.usp_TaskQueueLockBatchForChange.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#batch-change-lock
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.usp_TaskQueueLockBatchForChange.md
 
 Locks one batch for changes within the caller's active transaction.
 Without an active transaction, returns without acquiring a semaphore.

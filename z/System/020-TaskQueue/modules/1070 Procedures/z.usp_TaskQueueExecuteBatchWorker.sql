@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1070%20Procedures/z.usp_TaskQueueExecuteBatchWorker.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#worker-and-execution-ownership
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.usp_TaskQueueExecuteBatchWorker.md
 
 Acquires and calls executor procedures with unchanged parameters, serializing each batch's claims and protecting live executions.
 Works on one resolved Running batch; waits for progress at the first unfinished order and records task outcomes without changing batch state.

@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1010%20Functions/z.fn_TaskQueueGetTaskSemaphore.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#task-semaphore
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.fn_TaskQueueGetTaskSemaphore.md
 
 Builds the logical task semaphore name used by the shared acquire and release procedures.
 */

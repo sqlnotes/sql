@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveTablePrepare.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-table.md#zusp_movetableprepare
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/reference/z.usp_MoveTablePrepare.md
 
 Prepares an online Sync-backed table rebuild by creating the replacement shadow table
 with all indexes, enabling Change Tracking on the source table, deploying the Sync

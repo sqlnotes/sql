@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1020%20Views/z.v_TaskQueueRunningTasks.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#running-task-view
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.v_TaskQueueRunningTasks.md
 
 Shows currently running task attempts, including tasks in stopped batches.
 */

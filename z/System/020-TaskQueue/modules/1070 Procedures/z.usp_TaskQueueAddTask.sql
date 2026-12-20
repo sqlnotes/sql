@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1070%20Procedures/z.usp_TaskQueueAddTask.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#batch-lifecycle
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.usp_TaskQueueAddTask.md
 
 Adds one task to a Draft batch.
 ExecutorProcedure names the executor; Parameters is passed unchanged as its

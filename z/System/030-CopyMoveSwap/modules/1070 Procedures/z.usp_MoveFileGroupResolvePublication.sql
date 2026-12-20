@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveFileGroupResolvePublication.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-filegroup.md
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/reference/z.usp_MoveFileGroupResolvePublication.md
 
 Internal helper for z.usp_MoveFileGroupSync, z.usp_MoveFileGroupCutover, and
 z.usp_MoveFileGroupCleanup that validates and resolves a MoveFileGroup SyncPublication.

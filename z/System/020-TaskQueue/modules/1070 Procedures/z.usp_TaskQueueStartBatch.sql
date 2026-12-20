@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1070%20Procedures/z.usp_TaskQueueStartBatch.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#batch-lifecycle
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.usp_TaskQueueStartBatch.md
 
 Publishes a Draft batch as Ready, or accepts an already Ready batch, without scanning task bodies.
 Returns MaxConcurrentWorkers and the existing ExecutionID. RequireWorkerLimit requires a positive limit;

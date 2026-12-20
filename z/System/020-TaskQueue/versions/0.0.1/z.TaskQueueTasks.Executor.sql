@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/versions/0.0.1/z.TaskQueueTasks.Executor.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#task-table
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.TaskQueueTasks.md
 
 Converts an empty legacy task table to the executor/opaque-payload contract.
 Populated TaskBody installations need an explicit executor and payload migration.

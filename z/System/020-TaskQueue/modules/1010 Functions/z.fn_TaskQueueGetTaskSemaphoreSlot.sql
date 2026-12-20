@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/modules/1010%20Functions/z.fn_TaskQueueGetTaskSemaphoreSlot.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/readme.md#task-semaphore
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-TaskQueue/docs/reference/z.fn_TaskQueueGetTaskSemaphoreSlot.md
 
 Builds the fixed slot-1 application-lock resource for a task semaphore.
 */
