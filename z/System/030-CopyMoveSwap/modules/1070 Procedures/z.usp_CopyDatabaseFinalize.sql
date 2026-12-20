@@ -6,7 +6,7 @@ Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modu
 Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/copy-database.md#zusp_copydatabasefinalize
 
 Finalizes a CopyDatabase campaign in two phases: Phase A (data finish: readiness check,
-one final z.usp_SyncOne delta pass without source table locks, drop campaign-owned
+one final z.usp_SyncPublication delta pass without source table locks, drop campaign-owned
 temporary v_<Table>_z_Interface views/triggers, mark configs Finalized) and Phase B
 (idempotent dependency-ordered metadata deployment: table IDENTITY sync, principals,
 XML schema collections, user types, sequences, synonyms, FKs, views/functions/procs/
@@ -31,8 +31,8 @@ begin
 
 	if @PlanMode not in (0, 1, 2)
 		throw 50000, '@ShowPlan must be 0, 1, or 2.', 1;
-	if @PlanMode = 0 and @@trancount > 0
-		throw 50000, 'z.usp_CopyDatabaseFinalize cannot be executed inside an active transaction.', 1;
+	if @PlanMode = 0 and (@@trancount > 0 or @@options & 2 = 2)
+		throw 50000, 'z.usp_CopyDatabaseFinalize cannot be executed inside an active transaction or with implicit transactions on.', 1;
 
 	declare	@ResolvedPubID int, @PubDescription nvarchar(max),
 			@SourceDatabase sysname, @TargetDatabase sysname;
@@ -86,6 +86,20 @@ begin
 
 	if @HasPrepared = 1
 	begin
+		if exists (select 1 from #FinalizeConfigs where IsActive = 1 and isnull(LifecycleState, N'') <> N'Prepared')
+			throw 50000, 'CopyDatabase publication contains active configs that are not in Prepared state.', 1;
+		if not exists (
+							select	1
+							from z.SyncPublication pub
+								inner join z.SyncConnection sc on sc.ConnectionID = pub.SourceConnectionID
+								inner join z.SyncConnection tc on tc.ConnectionID = pub.TargetConnectionID
+							where pub.PublicationID = @ResolvedPubID
+								and pub.IsActive = 1
+								and sc.IsActive = 1
+								and tc.IsActive = 1
+						)
+			throw 50000, 'CopyDatabase publication and its connections must be active before finalizing prepared tables.', 1;
+
 		exec @SourceExec	N'
 update f
 	set MinValidVersion = change_tracking_min_valid_version(object_id(f.SourceTable, N''U''))
@@ -124,10 +138,7 @@ where f.IsActive = 1
 		if @HasPrepared = 1
 		begin
 			insert into #Plan (PartName, Definition)
-				select	'Final Sync', N'exec z.usp_SyncOne @ConfigID = ' + cast(ConfigID as nvarchar(20)) + N', @RaiseError = 1; -- ' + SourceTable
-				from #FinalizeConfigs
-				where IsActive = 1 and LifecycleState = N'Prepared'
-				order by ConfigID;
+				values ('Final Sync', N'exec z.usp_SyncPublication @PublicationID = ' + cast(@ResolvedPubID as nvarchar(20)) + N', @RaiseError = 1;');
 
 			insert into #Plan (PartName, Definition)
 				select	'Drop Interface', N'drop view if exists ' + TargetInterface + N';'
@@ -197,6 +208,23 @@ where f.IsActive = 1
 	-- =========================================================================
 	if @HasPrepared = 1
 	begin
+		declare	@PubSemaphoreName nvarchar(200) = N'z.SyncPublication:' + cast(@ResolvedPubID as nvarchar(20)),
+				@PubLockSlot int = 0;
+		exec @PubLockSlot = z.usp_AcquireSemaphore @SemaphoreName = @PubSemaphoreName, @TotalCount = 1, @LockOwner = 'Session', @LockTimeout = 0;
+		if @PubLockSlot < 1
+			throw 50000, 'Cannot finalize CopyDatabase publication while synchronization is already running.', 1;
+
+		begin try
+			exec z.usp_SyncPublication	@PublicationID = @ResolvedPubID,
+										@RaiseError = 1;
+			select	@PubLockSlot = 0;
+		end try
+		begin catch
+			if @PubLockSlot > 0
+				exec z.usp_ReleaseSemaphore @SemaphoreName = @PubSemaphoreName, @SuppressException = 1, @Slot = @PubLockSlot, @LockOwner = 'Session';
+			throw;
+		end catch;
+
 		declare	@CfgID int, @TargetInterface nvarchar(256), @DropSql nvarchar(max);
 		declare cFinalSync cursor local static forward_only read_only for
 			select	ConfigID, TargetInterface
@@ -207,8 +235,6 @@ where f.IsActive = 1
 		fetch next from cFinalSync into @CfgID, @TargetInterface;
 		while @@fetch_status = 0
 		begin
-			exec z.usp_SyncOne @ConfigID = @CfgID, @RaiseError = 1;
-
 			if @TargetInterface is not null
 			begin
 				select	@DropSql = N'

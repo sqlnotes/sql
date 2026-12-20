@@ -5,9 +5,9 @@ Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveTableSync.sql
 Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-table.md#zusp_movetablesync
 
-Synchronizes prepared swap configs sequentially using z.usp_SyncOne outside any caller
-transaction, skipping busy configs via Sync's non-blocking semaphore and continuing or
-raising errors according to @RaiseError.
+Synchronizes prepared swap configs outside any caller transaction, delegating whole-publication
+runs (@ConfigID and @TableName both null) to z.usp_SyncPublication and single-table or
+single-config runs to z.usp_SyncOne.
 */
 create or alter procedure z.usp_MoveTableSync
 (
@@ -20,8 +20,8 @@ create or alter procedure z.usp_MoveTableSync
 as
 begin
 	set nocount, xact_abort on;
-	if @@trancount > 0
-		throw 50000, 'z.usp_MoveTableSync cannot be executed inside an active transaction.', 1;
+	if @@trancount > 0 or @@options & 2 = 2
+		throw 50000, 'z.usp_MoveTableSync cannot be executed inside an active transaction or with implicit transactions on.', 1;
 
 	declare	@CleanPubName nvarchar(128) = nullif(trim(@PublicationName), N''),
 			@CleanTableName nvarchar(max) = nullif(trim(@TableName), N''),
@@ -146,6 +146,10 @@ where object_id = object_id(@CleanTableName, N''U'');',
 		and (select count(*) from #SwapSyncCandidates where IsActive = 1 and LifecycleState = N'Prepared') > 1
 		throw 50000, 'Multiple active swap configs match @TableName; specify @PublicationID, @PublicationName, or @ConfigID.', 1;
 
+	if @ConfigID is null and @CleanTableName is null
+		and exists (select 1 from #SwapSyncCandidates where IsActive = 1 and isnull(LifecycleState, N'') <> N'Prepared')
+		throw 50000, 'Swap publication contains active configs that are not in Prepared state.', 1;
+
 	delete from #SwapSyncCandidates
 	where IsActive = 0
 		or isnull(LifecycleState, N'') <> N'Prepared';
@@ -163,19 +167,25 @@ where object_id = object_id(@CleanTableName, N''U'');',
 	if exists (select 1 from #SwapSyncCandidates where IsolationLevel collate Latin1_General_100_CI_AS = 'read uncommitted')
 		throw 50000, 'Swap publication SourceTransactionIsolationLevel cannot be read uncommitted.', 1;
 
-	declare	@TargetConfigID int;
-	declare cSyncConfigs cursor local static forward_only read_only for
-		select	ConfigID
-		from #SwapSyncCandidates
-		order by ConfigID;
-	open cSyncConfigs;
-	fetch next from cSyncConfigs into @TargetConfigID;
-	while @@fetch_status = 0
+	if @ConfigID is null and @CleanTableName is null
+		exec z.usp_SyncPublication	@PublicationID = @ResolvedPubID,
+									@RaiseError = @IsRaiseError;
+	else
 	begin
-		exec z.usp_SyncOne @ConfigID = @TargetConfigID, @RaiseError = @IsRaiseError;
+		declare	@TargetConfigID int;
+		declare cSyncConfigs cursor local static forward_only read_only for
+			select	ConfigID
+			from #SwapSyncCandidates
+			order by ConfigID;
+		open cSyncConfigs;
 		fetch next from cSyncConfigs into @TargetConfigID;
+		while @@fetch_status = 0
+		begin
+			exec z.usp_SyncOne @ConfigID = @TargetConfigID, @RaiseError = @IsRaiseError;
+			fetch next from cSyncConfigs into @TargetConfigID;
+		end;
+		close cSyncConfigs;
+		deallocate cSyncConfigs;
 	end;
-	close cSyncConfigs;
-	deallocate cSyncConfigs;
 end
 go

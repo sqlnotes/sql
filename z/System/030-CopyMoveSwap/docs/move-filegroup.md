@@ -4,11 +4,11 @@
 
 ## Online Filegroup Migration Workflow (`z.usp_MoveFileGroup*`)
 
-Use the four-step filegroup wrapper to move all supported single-filegroup non-partitioned and partitioned user tables from `@SourceFileGroup` to `@TargetFileGroup` under a single `z.SyncPublication`, delegating table preparation, single-threaded sync, atomic `ALL`-table cutover, and cleanup to `z.usp_MoveTable*`:
+Use the four-step filegroup wrapper to move all supported single-filegroup non-partitioned and partitioned user tables from `@SourceFileGroup` to `@TargetFileGroup` under a single `z.SyncPublication`, delegating table preparation, publication sync (`z.usp_SyncPublication`), atomic `ALL`-table cutover, and cleanup to `z.usp_MoveTable*`:
 
 1. Enable database-level Change Tracking once on the target database (`ALTER DATABASE ... SET CHANGE_TRACKING = ON`).
 2. Preview with [`z.usp_MoveFileGroupPrepare`](#zusp_movefilegroupprepare) (`@ShowPlan = 1`) to inspect every non-system object on `@SourceFileGroup` (eligible tables, single-filegroup partitioned tables, unsupported objects, and warnings). Then run `z.usp_MoveFileGroupPrepare` (typically outside a transaction so enabling table-level Change Tracking only holds brief per-table `Sch-M` locks and an interrupted run can be resumed cleanly; callers may still wrap it in an outer transaction when all-or-nothing rollback is desired). Unsupported objects are skipped without blocking and can optionally be recorded in `z.SyncPublication.Description` via `@RecordUnsupported = 1` (system objects are never supported and never written to `Description`). Tables are registered in descending `RowCount` order (`RowCount desc, SchemaName, ObjectName`) so the largest tables sync first.
-3. Call [`z.usp_MoveFileGroupSync`](#zusp_movefilegroupsync) outside any transaction (single-threaded, once for initial load and repeatedly as needed) to synchronize all prepared tables.
+3. Call [`z.usp_MoveFileGroupSync`](#zusp_movefilegroupsync) outside any transaction (once for initial load and repeatedly as needed) to synchronize all prepared tables via `z.usp_SyncPublication`.
 4. Preview with [`z.usp_MoveFileGroupCutover`](#zusp_movefilegroupcutover) (`@ShowPlan = 1`) and execute the atomic `ALL`-table cutover inside a caller transaction. If concurrent sessions may block `TABLOCKX`, callers may optionally run [`z.usp_RemoveBlocker`](../../docs/reference/remove-blocker.md) right before `BEGIN TRAN` in the same batch.
 5. Call [`z.usp_MoveFileGroupCleanup`](#zusp_movefilegroupcleanup) inside a caller transaction to cancel an unswapped campaign (dropping shadow tables, `v_<Replacement>_z_Interface` views, and cloned target partition schemes) or drop retained post-cutover backup tables and now-unused source partition schemes (`@DropBackupTable = 1`). Run `z.usp_MoveFileGroupPrepare @ShowPlan = 1` afterward to verify remaining objects on `@SourceFileGroup`. Note that `Cleanup` never disables Change Tracking (disable table-level Change Tracking manually afterward if no longer needed), and if `@SourceFileGroup` is the database's `DEFAULT` filegroup (`SourceFileGroupIsDefault`), switch the default filegroup to `@TargetFileGroup` and handle system objects such as `dbo.MSchange_tracking_history` manually before removing `@SourceFileGroup`.
 
@@ -33,7 +33,7 @@ exec z.usp_MoveFileGroupPrepare
 	@RecordUnsupported = 1,
 	@DatabaseName = N'AppDB';
 
--- 3. Initial load + incremental catch-up ticks (single-threaded, @@trancount = 0)
+-- 3. Initial load + incremental catch-up ticks (@@trancount = 0, IMPLICIT_TRANSACTIONS OFF)
 exec z.usp_MoveFileGroupSync @PublicationID = @PubID, @RaiseError = 1;
 exec z.usp_MoveFileGroupSync @PublicationID = @PubID, @RaiseError = 1;
 
@@ -109,7 +109,7 @@ Tables are prepared and registered in descending `RowCount` order (`RowCount des
 
 Source: [z.usp_MoveFileGroupSync.sql](../modules/1070%20Procedures/z.usp_MoveFileGroupSync.sql)
 
-Validates a `MoveFileGroup` publication and runs single-threaded synchronization via `z.usp_MoveTableSync` outside any caller transaction (`@@trancount = 0`).
+Validates a `MoveFileGroup` publication and runs publication synchronization via `z.usp_MoveTableSync` → [`z.usp_SyncPublication`](../../020-Sync/docs/reference/z.usp_SyncPublication.md) outside any caller transaction (`@@trancount = 0`, `IMPLICIT_TRANSACTIONS OFF`). Concurrency is governed by `z.SyncPublication.MaxInitializationTasks` and `MaxIncrementalTasks` (default `3` each, using `010-Jobs` WorkerPool when total effective workers across both groups exceed `1`, or inline when `1`).
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |

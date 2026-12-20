@@ -15,10 +15,10 @@ Use the four-step database copy workflow to copy a source database into a pre-cr
    - Enables table-level Change Tracking on source tables, deploys temporary `v_<Table>_z_Interface` views/triggers in target, and registers `020-Sync` `ChangeTracking` configs in descending `RowCount` order.
    - Safely re-runnable: skips already-existing target tables and already-prepared active configs without resetting `z.SyncProgress`. Re-running `Prepare` against a `Finalized` or `Cancelled` publication reactivates it and prepares a fresh sync pass.
 3. **Sync ([`z.usp_CopyDatabaseSync`](#zusp_copydatabasesync))**:
-   - Runs single-threaded (`@@trancount = 0`) across active `'Prepared'` configs via `z.usp_SyncOne`. Run once for initial load and repeatedly to catch up incremental changes.
+   - Runs outside any caller transaction (`@@trancount = 0`, `IMPLICIT_TRANSACTIONS OFF`) across active `'Prepared'` configs via [`z.usp_SyncPublication`](../../020-Sync/docs/reference/z.usp_SyncPublication.md) (concurrent `010-Jobs` WorkerPool per `z.SyncPublication.MaxInitializationTasks` / `MaxIncrementalTasks`, with an inline single-worker fast path). Run once for initial load and repeatedly to catch up incremental changes.
 4. **Finalize ([`z.usp_CopyDatabaseFinalize`](#zusp_copydatabasefinalize))**:
    - **Operational requirement — no concurrent source writes**: `Finalize` does **not** acquire source table locks. The caller must guarantee no concurrent writes occur on `@SourceDatabaseName` while `Finalize` runs.
-   - **Phase A (Data finish)**: validates readiness on all `'Prepared'` configs, runs one final `z.usp_SyncOne` delta pass, drops campaign-owned temporary `v_<Table>_z_Interface` views/triggers in target, marks configs `'Finalized'`, and disables the publication.
+   - **Phase A (Data finish)**: validates readiness on all `'Prepared'` configs (rejecting concurrent active publication sync), runs one final `z.usp_SyncPublication` delta pass, drops campaign-owned temporary `v_<Table>_z_Interface` views/triggers in target, marks configs `'Finalized'`, and disables the publication.
    - **Phase B (Metadata finish)** in dependency order:
      1. Advance-only table `IDENTITY` synchronization (`z.usp_CopyTableIdentity`).
      2. Database principals, role memberships, and explicit schema/role ownership (`z.usp_CopyDatabasePrincipal`).
@@ -91,19 +91,19 @@ Source: [z.usp_CopyDatabasePrepare.sql](../modules/1070%20Procedures/z.usp_CopyD
 
 Source: [z.usp_CopyDatabaseSync.sql](../modules/1070%20Procedures/z.usp_CopyDatabaseSync.sql)
 
-Synchronizes active `'Prepared'` configs single-threaded via `z.usp_SyncOne` outside any caller transaction (`@@trancount = 0`).
+Synchronizes active `'Prepared'` configs via [`z.usp_SyncPublication`](../../020-Sync/docs/reference/z.usp_SyncPublication.md) outside any caller transaction (`@@trancount = 0`, `IMPLICIT_TRANSACTIONS OFF`). Concurrency is controlled by `z.SyncPublication.MaxInitializationTasks` and `MaxIncrementalTasks` (default `3` each, requiring SQL Server Agent when total effective workers across both groups exceed `1`, or running inline when `1`).
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
 | `@PublicationID` | `int` | `null` | Target `CopyDatabase` publication ID. |
 | `@PublicationName` | `nvarchar(128)` | `null` | Target `CopyDatabase` publication name. |
-| `@RaiseError` | `bit` | `0` | `0` records errors in `z.SyncProgress` and continues; `1` rethrows on first error. |
+| `@RaiseError` | `bit` | `0` | Passed to `z.usp_SyncPublication` (`0` records errors in `z.SyncProgress` and continues; `1` raises summary error `50000` after the pass if any config failed). |
 
 ## `z.usp_CopyDatabaseFinalize`
 
 Source: [z.usp_CopyDatabaseFinalize.sql](../modules/1070%20Procedures/z.usp_CopyDatabaseFinalize.sql)
 
-Executes Phase A (final sync without source locks, campaign-owned `v_<Table>_z_Interface` cleanup, identity sync) and Phase B (idempotent metadata deployment) outside any caller transaction (`@@trancount = 0` when `@ShowPlan = 0`).
+Executes Phase A (final `z.usp_SyncPublication` pass without source locks, rejecting if publication sync is already running, followed by campaign-owned `v_<Table>_z_Interface` cleanup and identity sync) and Phase B (idempotent metadata deployment) outside any caller transaction (`@@trancount = 0`, `IMPLICIT_TRANSACTIONS OFF` when `@ShowPlan = 0`).
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
