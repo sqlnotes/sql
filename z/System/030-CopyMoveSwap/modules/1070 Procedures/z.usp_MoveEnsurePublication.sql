@@ -2,8 +2,8 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveEnsurePublication.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveEnsurePublication.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-table.md
 
 Internal helper for z.usp_MoveTablePrepare and z.usp_MoveFileGroupPrepare that resolves
 or registers the local same-instance SyncConnection and resolves, validates, reactivates,

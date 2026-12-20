@@ -8,8 +8,8 @@ Inspects a local source table's columns, default constraints, primary key, and e
 
 1. `@CreateSchema`: Creates the target schema if it does not exist.
 2. `@CreateTable`: Transactional DDL script that creates the target table if missing, adds missing columns or alters drifted non-computed columns, adds computed columns, creates enabled non-hypothetical indexes (primary key, unique constraints, unique/non-unique rowstore, and clustered/nonclustered columnstore indexes with padding, fillfactor, ignore_dup_key, filter, and compression options), and adds missing default constraints.
-3. `@CreateInterface`: `CREATE OR ALTER VIEW <TargetSchema>.<TargetTable>_Interface` returning `TOP 0` typed columns plus `__$IsDeleted`.
-4. `@CreateTrigger`: `CREATE OR ALTER TRIGGER <TargetSchema>.TRI_<TargetTable>_Interface` (`INSTEAD OF INSERT` on the `_Interface` view) that merges incoming rows into the target table (inserts, change-filtered updates, and deletes), manages `SET IDENTITY_INSERT ... ON/OFF` when an identity column exists, and includes commented-out templates for checking `SESSION_CONTEXT(N'z.Sync.IsInitializationCompleted')` and removing conflicting unique-key rows on different primary keys.
+3. `@CreateInterface`: `CREATE OR ALTER VIEW <TargetSchema>.v_<TargetTable>_z_Interface` returning `TOP 0` typed columns plus `__$IsDeleted`.
+4. `@CreateTrigger`: `CREATE OR ALTER TRIGGER <TargetSchema>.TRI_v_<TargetTable>_z_Interface` (`INSTEAD OF INSERT` on the `v_<TargetTable>_z_Interface` view) that merges incoming rows into the target table (inserts, change-filtered updates, and deletes), manages `SET IDENTITY_INSERT ... ON/OFF` when an identity column exists, and includes commented-out templates for checking `SESSION_CONTEXT(N'z.Sync.IsInitializationCompleted')` and removing conflicting unique-key rows on different primary keys.
 
 `z.usp_SyncGenerateConfig` calls this procedure to populate `z.SyncSubscriptionInitializationScript`, or you can call it directly to preview or customize target DDL before deployment.
 
@@ -38,7 +38,7 @@ No result set and no persistent database changes (uses temporary tables only). P
 
 Throws error `50000` when:
 - `@FullTableName` is null/blank or cannot be resolved in `@SourceDatabaseName`.
-- `@TargetTableName` contains a database/server qualifier, is invalid, or is too long to form `<Table>_Interface` and `TRI_<Table>_Interface`.
+- `@TargetTableName` contains a database/server qualifier, is invalid, or is too long to form `v_<Table>_z_Interface` and `TRI_v_<Table>_z_Interface`.
 - `@AlternatePrimaryKey` is empty, references an unknown column, or contains duplicate columns.
 - The table has neither a physical primary key nor a valid `@AlternatePrimaryKey`.
 

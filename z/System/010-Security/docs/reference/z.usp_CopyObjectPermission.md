@@ -21,18 +21,21 @@ Copying an object to itself is a no-op. The procedure does not start, commit, or
 
 ```text
 @SourceObject nvarchar(max),
-@TargetObject nvarchar(max),
+@TargetObject nvarchar(max) = null,
 @ReplaceExisting bit = 0,
 @CopyOwnership bit = null,
-@ShowPlan bit = 0,
-@DatabaseName nvarchar(max) = null
+@ShowPlan tinyint = 0,
+@DatabaseName nvarchar(max) = null,
+@TargetDatabaseName nvarchar(max) = null,
+@PlanJson nvarchar(max) = null output
 ```
 
-- `@SourceObject`, `@TargetObject`: One- or two-part names of existing schema-scoped objects in `@DatabaseName`.
+- `@SourceObject`, `@TargetObject`: One- or two-part names of schema-scoped objects. In cross-database mode (`@TargetDatabaseName` differs from `@DatabaseName`), `@TargetObject` defaults to `@SourceObject`.
 - `@ReplaceExisting`: `0` (default) for additive merge; `1` for exact replace.
 - `@CopyOwnership`: `null` (default) resolves to `1` when `@ReplaceExisting = 1` and `0` when `@ReplaceExisting = 0`. Explicit `1` copies explicit ownership (`to [<Owner>]` or `to schema owner`); explicit `0` leaves target ownership unchanged.
-- `@ShowPlan`: When `1`, returns the ordered statement plan (`Ordinal`, `PartName`, `Definition`) without applying changes. When `0`, applies changes and emits zero result sets.
-- `@DatabaseName`: Optional target database on the same SQL Server instance (unquoted or bracketed; `null` defaults to the current database).
+- `@ShowPlan`, `@PlanJson`: `@ShowPlan` accepts `0` (execute), `1` (return `(Ordinal, PartName, Definition)` and populate `@PlanJson`), or `2` (populate `@PlanJson` only with zero result sets).
+- `@DatabaseName`: Source database on the same SQL Server instance (`null` defaults to the current database).
+- `@TargetDatabaseName`: Optional target database on the same SQL Server instance (`null` targets `@DatabaseName`).
 
 ## Results, permissions, and limits
 

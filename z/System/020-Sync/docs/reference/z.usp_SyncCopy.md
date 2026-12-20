@@ -4,7 +4,7 @@
 
 ## Purpose and behavior
 
-Copies rows returned by `@SourceScript` into a local target object (`@TargetObject`, typically a target table or its `_Interface` view) while invoking configured lifecycle event scripts from `z.SyncConfigEvent` and reporting batch progress through `z.usp_UpdateSyncProgress`. `z.usp_SyncOne` calls this procedure after filter evaluation and optional target deployment.
+Copies rows returned by `@SourceScript` into a local target object (`@TargetObject`, typically a target table or its `v_<Table>_z_Interface` view) while invoking configured lifecycle event scripts from `z.SyncConfigEvent` and reporting batch progress through `z.usp_UpdateSyncProgress`. `z.usp_SyncOne` calls this procedure after filter evaluation and optional target deployment.
 
 Execution order:
 
@@ -78,7 +78,7 @@ exec z.usp_SyncCopy
 	@ConfigID = 10,
 	@PublicationID = 1,
 	@SourceScript = N'select OrderID, Amount, cast(0 as bit) as __$IsDeleted from dbo.Orders;',
-	@TargetObject = N'dbo.Orders_Interface',
+	@TargetObject = N'dbo.v_Orders_z_Interface',
 	@BatchSize = 1500,
 	@SourceDatabaseName = N'SourceDB',
 	@TargetDatabaseName = N'TargetDB',

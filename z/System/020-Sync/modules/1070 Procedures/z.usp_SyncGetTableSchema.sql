@@ -1,7 +1,7 @@
 create or alter procedure z.usp_SyncGetTableSchema
 (
 	@DatabaseName nvarchar(128) = null,
-	@TableName nvarchar(256)
+	@TableName nvarchar(520)
 )
 as
 begin

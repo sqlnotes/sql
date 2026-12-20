@@ -1,4 +1,4 @@
-create or alter function z.fn_SyncGetConfigName(@PublicationID int, @TableName nvarchar(256))
+create or alter function z.fn_SyncGetConfigName(@PublicationID int, @TableName nvarchar(520))
 returns nvarchar(300)
 as
 begin

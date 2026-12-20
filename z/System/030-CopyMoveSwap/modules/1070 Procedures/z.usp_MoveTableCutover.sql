@@ -2,8 +2,8 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveTableCutover.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_movetablecutover
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveTableCutover.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-table.md#zusp_movetablecutover
 
 Performs lossless cutover of one or more prepared and initialized swap configs within a
 caller-initiated transaction: acquires transaction-scoped Sync semaphores, drains online

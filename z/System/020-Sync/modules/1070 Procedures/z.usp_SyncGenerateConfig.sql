@@ -1,7 +1,7 @@
 create or alter procedure z.usp_SyncGenerateConfig
 (
 	@PublicationID int,
-	@FullTableName nvarchar(256),
+	@FullTableName nvarchar(520),
 	@ConfigID int = null output,
 	@NeedInitialize bit = 0 output,
 	@UpdateAndInitializeWhenNeeded bit = 1,
@@ -11,7 +11,7 @@ create or alter procedure z.usp_SyncGenerateConfig
 	@UseVarcharDateTime bit = 0,
 	@AlternatePrimaryKey varchar(3000) = null,
 	@GenerateInitializationScript bit = 1,
-	@TargetTableName nvarchar(256) = null,
+	@TargetTableName nvarchar(520) = null,
 	@InitDeltaIntervalInSecond int = null
 )
 as
@@ -38,10 +38,15 @@ begin
 			throw 50000, 'Config generation supports only local same-instance source databases.', 1;
 	end;
 
-	declare	@SourceProc nvarchar(300) = quotename(isnull(@SourceDatabaseName, db_name())) + N'.sys.sp_executesql',
+	declare	@ResolvedSourceDb sysname = z.fn_ResolveDatabaseName(@SourceDatabaseName);
+	if @ResolvedSourceDb is null
+		throw 50000, '@SourceDatabaseName must identify an existing online accessible database.', 1;
+	select	@SourceDatabaseName = @ResolvedSourceDb;
+
+	declare	@SourceProc nvarchar(300) = quotename(@ResolvedSourceDb) + N'.sys.sp_executesql',
 			@SchemaName sysname, @TableName sysname;
 	exec @SourceProc N'select @SchemaName = object_schema_name(object_id(@FullTableName)), @TableName = object_name(object_id(@FullTableName));',
-					N'@FullTableName nvarchar(256), @SchemaName sysname output, @TableName sysname output',
+					N'@FullTableName nvarchar(520), @SchemaName sysname output, @TableName sysname output',
 					@FullTableName = @FullTableName, @SchemaName = @SchemaName output, @TableName = @TableName output;
 	if @TableName is null
 	begin
@@ -53,7 +58,7 @@ begin
 			@TargetObjectName sysname = @TableName;
 	if nullif(trim(@TargetTableName), N'') is not null
 	begin
-		if parsename(@TargetTableName, 3) is not null or parsename(@TargetTableName, 1) is null
+		if parsename(@TargetTableName, 3) is not null or parsename(@TargetTableName, 4) is not null or parsename(@TargetTableName, 1) is null
 			throw 50000, 'Invalid @TargetTableName. Use [Schema].[Table] or [Table] without a database or server name.', 1;
 		select	@TargetSchemaName = isnull(parsename(@TargetTableName, 2), N'dbo'),
 				@TargetObjectName = parsename(@TargetTableName, 1);
@@ -61,9 +66,10 @@ begin
 
 	declare	@QuotedTableName nvarchar(520) = quotename(@SchemaName) + N'.' + quotename(@TableName),
 			@TargetQuotedTableName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(@TargetObjectName),
-			@InterfaceName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(@TargetObjectName + N'_Interface');
-	if @InterfaceName is null or len(@InterfaceName) > 256
-		throw 50000, 'Target interface name exceeds supported length.', 1;
+			@InterfaceName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(N'v_' + @TargetObjectName + N'_z_Interface'),
+			@TriggerName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(N'TRI_v_' + @TargetObjectName + N'_z_Interface');
+	if @InterfaceName is null or @TriggerName is null or len(@InterfaceName) > 256
+		throw 50000, 'Target interface or trigger name exceeds supported length.', 1;
 
 	select	@ConfigID = null;
 

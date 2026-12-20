@@ -13,6 +13,8 @@ Use the boundary helpers to add partitions for a date range, or the retention he
 | z.fn_BuildQueryForcePartitionRetentionPolicy | [Retention](retention.md) |
 | z.usp_ForcePartitionRetentionPolicy | [Retention](retention.md) |
 | z.usp_RenamePartition | [Partition rename](rename.md) |
+| z.usp_CopyPartitionFunction | [Partition copy](copy.md#zusp_copypartitionfunction) |
+| z.usp_CopyPartitionScheme | [Partition copy](copy.md#zusp_copypartitionscheme) |
 
 The retention function's source filename omits Partition (`z.fn_BuildQueryForceRetentionPolicy.sql`); the callable SQL name includes it as shown above.
 

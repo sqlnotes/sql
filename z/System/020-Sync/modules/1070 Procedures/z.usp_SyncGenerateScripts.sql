@@ -1,8 +1,8 @@
 create or alter procedure z.usp_SyncGenerateScripts
 (
-	@FullTableName nvarchar(256),
+	@FullTableName nvarchar(520),
 	@SourceDatabaseName sysname = null,
-	@TargetTableName nvarchar(256) = null,
+	@TargetTableName nvarchar(520) = null,
 	@CreateSchema nvarchar(max) = null output,
 	@CreateTable nvarchar(max) = null output,
 	@CreateInterface nvarchar(max) = null output,
@@ -16,10 +16,15 @@ begin
 	if nullif(trim(@FullTableName), N'') is null
 		throw 50000, 'Table name is required.', 1;
 
-	declare	@SourceProc nvarchar(300) = quotename(isnull(@SourceDatabaseName, db_name())) + N'.sys.sp_executesql',
+	declare	@ResolvedSourceDb sysname = z.fn_ResolveDatabaseName(@SourceDatabaseName);
+	if @ResolvedSourceDb is null
+		throw 50000, '@SourceDatabaseName must identify an existing online accessible database.', 1;
+	select	@SourceDatabaseName = @ResolvedSourceDb;
+
+	declare	@SourceProc nvarchar(300) = quotename(@ResolvedSourceDb) + N'.sys.sp_executesql',
 			@SchemaName sysname, @TableName sysname, @ObjectID int;
 	exec @SourceProc N'select @ObjectID = object_id(@FullTableName), @SchemaName = object_schema_name(object_id(@FullTableName)), @TableName = object_name(object_id(@FullTableName));',
-					N'@FullTableName nvarchar(256), @ObjectID int output, @SchemaName sysname output, @TableName sysname output',
+					N'@FullTableName nvarchar(520), @ObjectID int output, @SchemaName sysname output, @TableName sysname output',
 					@FullTableName = @FullTableName, @ObjectID = @ObjectID output, @SchemaName = @SchemaName output, @TableName = @TableName output;
 	if @ObjectID is null
 	begin
@@ -31,7 +36,7 @@ begin
 			@TargetObjectName sysname = @TableName;
 	if nullif(trim(@TargetTableName), N'') is not null
 	begin
-		if parsename(@TargetTableName, 3) is not null or parsename(@TargetTableName, 1) is null
+		if parsename(@TargetTableName, 3) is not null or parsename(@TargetTableName, 4) is not null or parsename(@TargetTableName, 1) is null
 			throw 50000, 'Invalid @TargetTableName. Use [Schema].[Table] or [Table] without a database or server name.', 1;
 		select	@TargetSchemaName = isnull(parsename(@TargetTableName, 2), N'dbo'),
 				@TargetObjectName = parsename(@TargetTableName, 1);
@@ -39,9 +44,14 @@ begin
 
 	declare	@SourceQuotedTableName nvarchar(520) = quotename(@SchemaName) + N'.' + quotename(@TableName),
 			@TargetQuotedTableName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(@TargetObjectName),
-			@InterfaceName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(@TargetObjectName + N'_Interface'),
-			@TriggerName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(N'TRI_' + @TargetObjectName + N'_Interface'),
-			@UseCustomNaming bit = iif(lower(@TargetSchemaName) = lower(@SchemaName) and lower(@TargetObjectName) = lower(@TableName), 0, 1);
+			@InterfaceName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(N'v_' + @TargetObjectName + N'_z_Interface'),
+			@TriggerName nvarchar(520) = quotename(@TargetSchemaName) + N'.' + quotename(N'TRI_v_' + @TargetObjectName + N'_z_Interface'),
+			@UseCustomNaming bit = 0;
+	exec @SourceProc	N'select @UseCustomNaming = iif(@TargetSchemaName = @SchemaName and @TargetObjectName = @TableName, 0, 1);',
+						N'@SchemaName sysname, @TableName sysname, @TargetSchemaName sysname, @TargetObjectName sysname, @UseCustomNaming bit output',
+						@SchemaName = @SchemaName, @TableName = @TableName,
+						@TargetSchemaName = @TargetSchemaName, @TargetObjectName = @TargetObjectName,
+						@UseCustomNaming = @UseCustomNaming output;
 	if @InterfaceName is null or @TriggerName is null
 		throw 50000, 'Target table name is too long to generate interface and trigger names.', 1;
 
@@ -600,7 +610,7 @@ end catch;';
 		select @UniqueConflictBlock = N'
 	/*
 	-- Uncomment to remove target rows holding a conflicting unique key on a different primary key before merge.
-	-- Review target foreign keys, triggers, and source isolation level before enabling.' + @UniqueConflictDeletes + N'
+	-- Review target foreign keys, triggers, and source isolation level before enabling.' + replace(@UniqueConflictDeletes, N'*/', N'* /') + N'
 	*/';
 
 	declare	@MergeBody nvarchar(max);

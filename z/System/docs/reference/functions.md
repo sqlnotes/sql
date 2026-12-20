@@ -40,6 +40,19 @@ returns table
 
 Returns one row with `Date` (`datetime`) and `Sequence` (`bigint`). It decodes any supplied value without checking that it was originally generated as a Schema Z identifier.
 
+## z.fn_FormatSqlVariantLiteral
+
+Formats any `sql_variant` value into a lossless, type-preserving T-SQL literal expression (for example, `convert(datetime2(3), '...', 126)`, `cast(42 as bigint)`, or `N'text'`). Used by partition boundary and extended-property scripting procedures.
+
+[Source](../../modules/1010%20Functions/z.fn_FormatSqlVariantLiteral.sql)
+
+```sql
+create or alter function z.fn_FormatSqlVariantLiteral(@Value sql_variant)
+returns nvarchar(max)
+```
+
+Returns `N'null'` for `NULL` inputs and a typed T-SQL expression for all scalar types supported inside `sql_variant`. When passing the formatted expression to a stored procedure such as `sys.sp_addextendedproperty`, assign it to a `sql_variant` variable first (`declare @v sql_variant = ...; exec sys.sp_addextendedproperty ..., @value = @v;`).
+
 ## z.fn_GenerateRandomDate
 
 Maps a supplied random fraction to a date within a chosen range. Generate the random fraction separately and pass it as `@Rand`.

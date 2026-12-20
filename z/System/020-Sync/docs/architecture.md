@@ -248,7 +248,7 @@ flowchart TD
     Snap --> TgtKind
     Custom --> TgtKind
 
-    TgtKind -- "Standard table copy with automatic MERGE" --> Iface["Generated _Interface view + INSTEAD OF INSERT trigger"]
+    TgtKind -- "Standard table copy with automatic MERGE" --> Iface["Generated v_<Table>_z_Interface view + INSTEAD OF INSERT trigger"]
     TgtKind -- "Set-based transform, aggregation, or partition switch" --> Stage["Plain staging table + PreBatch / PostBatch hooks"]
     TgtKind -- "Large historical backfill in bounded slices" --> Chunk["InitializationScript + Controller PostExecution loop"]
 ```
@@ -315,5 +315,5 @@ All dynamic scripts (`z.SyncFilter.Script`, `InitializationScript`, `FilteredScr
 - **Plain-text connection strings**: `z.SyncConnection.ConnectionString` stores connection strings as plain `nvarchar(max)` without built-in encryption. Restrict permissions on `z.SyncConnection` accordingly.
 - **Unenforced interval in Phase 1**: `z.SyncPublication.SyncIntervalInSecond` is stored for scheduling metadata but is not yet enforced by `z.usp_SyncOne`.
 - **Alternate primary key immutability**: Columns passed to `@AlternatePrimaryKey` must be immutable for the lifetime of a row; updating an alternate key value at the source can cause error `2627` on target `MERGE`.
-- **Unique-key conflict deletes**: Opt-in pre-merge `DELETE` helpers in generated `_Interface` triggers can conflict with manually added target foreign keys (`NO ACTION` error `547` or unintended `CASCADE`/`SET NULL`), fire `DELETE` + `INSERT` instead of `UPDATE` on base-table triggers, or create a temporary visibility gap during partial failures. Review before uncommenting.
-- **Reserved delete-marker column (`__$IsDeleted`)**: Generated `_Interface` views, triggers, and source scripts append a literal `__$IsDeleted` delete-marker column without collision renaming; source tables that already contain a column named `__$IsDeleted` are not supported by generated configs or scripts.
+- **Unique-key conflict deletes**: Opt-in pre-merge `DELETE` helpers in generated `TRI_v_<Table>_z_Interface` triggers can conflict with manually added target foreign keys (`NO ACTION` error `547` or unintended `CASCADE`/`SET NULL`), fire `DELETE` + `INSERT` instead of `UPDATE` on base-table triggers, or create a temporary visibility gap during partial failures. Review before uncommenting.
+- **Reserved delete-marker column (`__$IsDeleted`)**: Generated `v_<Table>_z_Interface` views, triggers, and source scripts append a literal `__$IsDeleted` delete-marker column without collision renaming; source tables that already contain a column named `__$IsDeleted` are not supported by generated configs or scripts.

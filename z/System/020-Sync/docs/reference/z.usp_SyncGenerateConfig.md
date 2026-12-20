@@ -13,7 +13,7 @@ Supported `@SyncMethod` values:
 - `ChangeDataCapture`: Enables CDC via `z.usp_SyncEnableChangeDataCapture` and generates an incremental query using `cdc.fn_cdc_get_net_changes_<instance>`.
 - `Snapshot`: Uses the full-table `SELECT` for both initialization and filtered scripts.
 
-`timestamp`/`rowversion` columns and non-key computed columns are excluded from the generated `SELECT` projection, and `__$IsDeleted` is appended. The config name is computed with `z.fn_SyncGetConfigName(@PublicationID, @TargetQuotedTableName)` and its `TargetObject` is `<TargetSchema>.<TargetTable>_Interface`.
+`timestamp`/`rowversion` columns and non-key computed columns are excluded from the generated `SELECT` projection, and `__$IsDeleted` is appended. The config name is computed with `z.fn_SyncGetConfigName(@PublicationID, @TargetQuotedTableName)` and its `TargetObject` is `<TargetSchema>.v_<TargetTable>_z_Interface`.
 
 ## Parameters and defaults
 
@@ -53,7 +53,7 @@ No result set. Sets `@ConfigID` and `@NeedInitialize` output parameters.
 - Conditionally deletes `z.SyncProgress` for `@ConfigID` when re-initialization is triggered.
 - Merges `z.SyncSubscriptionInitializationScript` when `@GenerateInitializationScript = 1`.
 - Enables Change Tracking or Change Data Capture on the source table for `ChangeTracking` or `ChangeDataCapture` methods.
-- Throws error `50000` when `@SyncMethod` is unsupported, `z.SyncFilter` has not been seeded, `@PublicationID` is not found, the source connection is remote (`ConnectionString is not null`), the source table is missing, `@TargetTableName` is invalid, the generated `_Interface` name exceeds 256 characters, or `RowVersion` is requested without an indexed `rowversion`/`timestamp` column.
+- Throws error `50000` when `@SyncMethod` is unsupported, `z.SyncFilter` has not been seeded, `@PublicationID` is not found, the source connection is remote (`ConnectionString is not null`), the source table is missing, `@TargetTableName` is invalid, the generated `v_<Table>_z_Interface` name exceeds 256 characters, or `RowVersion` is requested without an indexed `rowversion`/`timestamp` column.
 
 ## Transactions, permissions, and limits
 

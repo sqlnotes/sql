@@ -6,7 +6,7 @@
 
 Produces scripts to copy a user's explicit permissions and role memberships in the current database. It does not create the destination user or execute the returned statements.
 
-Supply the existing user in `@SourceUser`. Set `@TargetUser` to apply the copied permissions to another user, or leave it NULL to keep the source name. A NULL source returns no rows.
+Supply the existing user in `@SourceUser`, or pass `NULL` to script explicit permissions and role memberships for all eligible non-system principals in the current database. Set `@TargetUser` to apply the copied permissions to another user (ignored when `@SourceUser` is `NULL`), or leave it `NULL` to keep the source principal name.
 
 ## Parameters and defaults
 

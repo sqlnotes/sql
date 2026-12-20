@@ -17,7 +17,7 @@ shared utilities, object references, and the ten feature subsystems:
 - [TaskQueue](z/System/020-TaskQueue/docs/readme.md): task batches, workers and recovery.
 - [Sync](z/System/020-Sync/docs/readme.md): initial and incremental data transfers, filters, publications and progress.
 - [AsyncChannel](z/System/020-AsyncChannel/docs/readme.md): asynchronous data delivery and processing.
-- [Swap](z/System/030-Swap/docs/readme.md): atomic single- and multi-table swaps preserving constraints, indexes, triggers, identity continuity and permissions.
+- [CopyMoveSwap](z/System/030-CopyMoveSwap/docs/readme.md): atomic single- and multi-table swaps, Sync-backed online table moves, filegroup migration, and database copy workflows.
 
 Use PowerShell 7 and SQL Server 2019 or later. Installation and repeat deployment create or reconcile the hourly maintenance job and clean up eligible orphan schedules in msdb. Use `-ShowPlan` to preview files before connecting. [Install and update](z/docs/deploy.md)
 

@@ -76,7 +76,7 @@ exec z.usp_CreateSyncConfig
 	@InitializationScript = N'select OrderID, Amount from dbo.Orders;',
 	@FilterID = 4,
 	@FilteredScript = N'select OrderID, Amount from dbo.Orders;',
-	@TargetObject = N'dbo.Orders_Interface',
+	@TargetObject = N'dbo.v_Orders_z_Interface',
 	@ClearProgress = 2,
 	@ConfigID = @ConfigID output;
 ```

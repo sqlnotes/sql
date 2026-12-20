@@ -7,243 +7,241 @@ Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Security/d
 
 Generates SQL to copy visible database permissions and role memberships.
 */
-create or alter  function z.fn_BuildQueryCopyUserPermission
+create or alter function z.fn_BuildQueryCopyUserPermission
 (
-    @SourceUser nvarchar(128) = null,
-    @TargetUser nvarchar(128) = null
+	@SourceUser nvarchar(258) = null,
+	@TargetUser nvarchar(258) = null
 )
-returns @ret table (Ordinal int identity(1,1), Type varchar(100), SQL nvarchar(max))
+returns @ret table (Ordinal int identity(1, 1), Type varchar(100), SQL nvarchar(max))
 as
 begin
-	if @SourceUser is null
-		select	@TargetUser = null
-	select	@TargetUser = isnull(@TargetUser, @SourceUser)
+	declare	@CleanSource nvarchar(128) = case
+											when @SourceUser is not null and left(trim(@SourceUser), 1) = N'[' and right(trim(@SourceUser), 1) = N']'
+											then isnull(parsename(trim(@SourceUser), 1), trim(@SourceUser))
+											else @SourceUser
+										 end,
+			@CleanTarget nvarchar(128) = case
+											when @TargetUser is not null and left(trim(@TargetUser), 1) = N'[' and right(trim(@TargetUser), 1) = N']'
+											then isnull(parsename(trim(@TargetUser), 1), trim(@TargetUser))
+											else @TargetUser
+										 end;
+
+	if @CleanSource is null
+		select	@CleanTarget = null;
+	select	@CleanTarget = isnull(@CleanTarget, @CleanSource);
+
 	;with x0 as
 	(
-		select	p.state_desc PermissionState, p.class_desc as ClassDesc, p.major_id MajorID, p.minor_id MinorID,
-				replace(lower(string_agg(cast(p.permission_name as nvarchar(max)), ',')), ',', ', ') PermissionType,
-				quotename(isnull(@TargetUser, dp.name)) TargetUser
+		select	p.state_desc PermissionState,
+				p.class ClassID,
+				p.class_desc ClassDesc,
+				p.major_id MajorID,
+				p.minor_id MinorID,
+				p.grantor_principal_id GrantorPrincipalID,
+				p.grantee_principal_id GranteePrincipalID,
+				string_agg(cast(lower(p.permission_name) as nvarchar(max)), N', ') within group (order by p.permission_name) PermissionType,
+				quotename(isnull(@CleanTarget, dp.name)) TargetUser
 		from sys.database_principals dp
 			inner join sys.database_permissions p on p.grantee_principal_id = dp.principal_id
-		where dp.name = @SourceUser
-		group by p.state_desc, p.class_desc, p.major_id, p.minor_id, quotename(isnull(@TargetUser, dp.name))
+		where p.state_desc in ('GRANT', 'GRANT_WITH_GRANT_OPTION', 'DENY', 'REVOKE')
+			and not (
+						dp.principal_id = 0
+						and p.class = 1
+						and exists (
+										select	1
+										from sys.all_objects ao
+										where ao.object_id = p.major_id
+											and (ao.is_ms_shipped = 1 or ao.schema_id in (3, 4))
+									)
+					)
+			and (
+					(
+						@CleanSource is null
+						and dp.type in ('S', 'U', 'G', 'E', 'X', 'C', 'K', 'R')
+						and dp.is_fixed_role = 0
+						and dp.principal_id not in (1, 3, 4)
+					)
+					or dp.name = @CleanSource
+				)
+		group by p.state_desc, p.class, p.class_desc, p.major_id, p.minor_id, p.grantor_principal_id, p.grantee_principal_id, quotename(isnull(@CleanTarget, dp.name))
 	),
 	x1 as
 	(
-		select	TargetUser, PermissionType, PermissionState, ClassDesc, MajorID, MinorID,
-				quotename(object_name(MajorID)) MajorObjectName,
-				quotename(schema_name(MajorID)) MajorSchemaName,
-				case when MajorID > 0 then quotename(object_schema_name(MajorID)) + isnull('.' + quotename(object_name(MajorID)), '')+ isnull('(' + quotename(col_name(MajorID, MinorID)) + ')', '') end FullObjectName,
-				d.type_desc DatabasePrincipalType, quotename(d.name) collate database_default DatabasePrincipalName,
-				quotename(a.name) as AssemblyName,
-				quotename(schema_name(t.schema_id)) + '.' + quotename(t.name) TypeName,
-				quotename(schema_name(x.schema_id)) + '.' + quotename(x.name) as XMLSchemaCollectionName,
-				quotename(mt.name) as MessageType,
-				quotename(c.name) as ContractName,
-				quotename(s.name) as ServiceName,
-				quotename(b.name) as RemoteServiceBindingName,
-				quotename(r.name) as RouteName,
-				quotename(f.name) as FullTextCatalogName,
-				quotename(sl.name) as FullTextCatalogStopListName,
-				quotename(sk.name) as SymmetricKeyName,
-				quotename(ak.name) as AsymmetricKeyName,
-				quotename(cer.name) as CertificateName,
-				quotename(sp.name) as SearchPropertyListName,
-				quotename(sc.name) as CredentialName,
-				quotename(el.language) as LanguageName
+		select	x0.TargetUser,
+				x0.PermissionType,
+				x0.PermissionState,
+				x0.ClassID,
+				x0.ClassDesc,
+				x0.MajorID,
+				x0.MinorID,
+				x0.GrantorPrincipalID,
+				x0.GranteePrincipalID,
+				case x0.ClassID
+					when 0 then 1
+					when 1 then isnull(o.principal_id, os.principal_id)
+					when 3 then sc0.principal_id
+					when 4 then isnull(d.owning_principal_id, 1)
+					when 5 then a.principal_id
+					when 6 then isnull(t.principal_id, ts.principal_id)
+					when 10 then isnull(x.principal_id, xs.principal_id)
+					when 15 then mt.principal_id
+					when 16 then c.principal_id
+					when 17 then s.principal_id
+					when 18 then b.principal_id
+					when 19 then r.principal_id
+					when 23 then f.principal_id
+					when 24 then sk.principal_id
+					when 25 then cer.principal_id
+					when 26 then ak.principal_id
+					when 29 then sl.principal_id
+					when 31 then sp.principal_id
+					when 32 then dsc.principal_id
+					when 34 then el.principal_id
+				end OwnerPrincipalID,
+				case x0.ClassID
+					when 0 then N''
+					when 1 then
+						case
+							when o.object_id is not null and (x0.MinorID = 0 or col_name(x0.MajorID, x0.MinorID) is not null)
+							then N' on ' + quotename(os.name) + N'.' + quotename(o.name) + case when x0.MinorID > 0 then N'(' + quotename(col_name(x0.MajorID, x0.MinorID)) + N')' else N'' end
+						end
+					when 3 then N' on schema::' + quotename(sc0.name)
+					when 4 then
+						case d.type_desc
+							when 'APPLICATION_ROLE' then N' on application role::' + quotename(d.name) collate database_default
+							when 'DATABASE_ROLE' then N' on role::' + quotename(d.name) collate database_default
+							else N' on user::' + quotename(d.name) collate database_default
+						end
+					when 5 then N' on assembly::' + quotename(a.name)
+					when 6 then N' on type::' + quotename(ts.name) + N'.' + quotename(t.name)
+					when 10 then N' on xml schema collection::' + quotename(xs.name) + N'.' + quotename(x.name)
+					when 15 then N' on message type::' + quotename(mt.name)
+					when 16 then N' on contract::' + quotename(c.name)
+					when 17 then N' on service::' + quotename(s.name)
+					when 18 then N' on remote service binding::' + quotename(b.name)
+					when 19 then N' on route::' + quotename(r.name)
+					when 23 then N' on fulltext catalog::' + quotename(f.name)
+					when 24 then N' on symmetric key::' + quotename(sk.name)
+					when 25 then N' on certificate::' + quotename(cer.name)
+					when 26 then N' on asymmetric key::' + quotename(ak.name)
+					when 29 then N' on fulltext stoplist::' + quotename(sl.name)
+					when 31 then N' on search property list::' + quotename(sp.name)
+					when 32 then N' on database scoped credential::' + quotename(dsc.name)
+					when 34 then N' on external language::' + quotename(el.language)
+				end TargetClause
 		from x0
-			left join sys.database_principals d on d.principal_id = x0.MajorID
-			left join sys.assemblies a on a.assembly_id = x0.MajorID
-			left join sys.types t on t.user_type_id = x0.MajorID
-			left join sys.xml_schema_collections x on x.xml_collection_id = x0.MajorID
-			left join sys.service_message_types mt on mt.message_type_id = x0.MajorID
-			left join sys.service_contracts c on c.service_contract_id = x0.MajorID
-			left join sys.services s on s.service_id = x0.MajorID
-			left join sys.remote_service_bindings b on b.remote_service_binding_id = x0.MajorID
-			left join sys.routes r on r.route_id = x0.MajorID
-			left join sys.fulltext_catalogs f on f.fulltext_catalog_id = x0.MajorID
-			left join sys.fulltext_stoplists sl on sl.stoplist_id = x0.MajorID
-			left join sys.symmetric_keys sk on sk.symmetric_key_id =x0.MajorID
-			left join sys.asymmetric_keys ak on ak.asymmetric_key_id = x0.MajorID
-			left join sys.certificates cer on cer.certificate_id = x0.MajorID
-			left join sys.registered_search_property_lists sp on sp.property_list_id = x0.MajorID
-			left join sys.external_languages el on el.external_language_id = x0.MajorID
-			left join sys.database_scoped_credentials sc on sc.credential_id = x0.MajorID
+			left join sys.all_objects o on x0.ClassID = 1 and o.object_id = x0.MajorID
+			left join sys.schemas os on os.schema_id = o.schema_id
+			left join sys.schemas sc0 on x0.ClassID = 3 and sc0.schema_id = x0.MajorID
+			left join sys.database_principals d on x0.ClassID = 4 and d.principal_id = x0.MajorID
+			left join sys.assemblies a on x0.ClassID = 5 and a.assembly_id = x0.MajorID
+			left join sys.types t on x0.ClassID = 6 and t.user_type_id = x0.MajorID
+			left join sys.schemas ts on ts.schema_id = t.schema_id
+			left join sys.xml_schema_collections x on x0.ClassID = 10 and x.xml_collection_id = x0.MajorID
+			left join sys.schemas xs on xs.schema_id = x.schema_id
+			left join sys.service_message_types mt on x0.ClassID = 15 and mt.message_type_id = x0.MajorID
+			left join sys.service_contracts c on x0.ClassID = 16 and c.service_contract_id = x0.MajorID
+			left join sys.services s on x0.ClassID = 17 and s.service_id = x0.MajorID
+			left join sys.remote_service_bindings b on x0.ClassID = 18 and b.remote_service_binding_id = x0.MajorID
+			left join sys.routes r on x0.ClassID = 19 and r.route_id = x0.MajorID
+			left join sys.fulltext_catalogs f on x0.ClassID = 23 and f.fulltext_catalog_id = x0.MajorID
+			left join sys.symmetric_keys sk on x0.ClassID = 24 and sk.symmetric_key_id = x0.MajorID
+			left join sys.certificates cer on x0.ClassID = 25 and cer.certificate_id = x0.MajorID
+			left join sys.asymmetric_keys ak on x0.ClassID = 26 and ak.asymmetric_key_id = x0.MajorID
+			left join sys.fulltext_stoplists sl on x0.ClassID = 29 and sl.stoplist_id = x0.MajorID
+			left join sys.registered_search_property_lists sp on x0.ClassID = 31 and sp.property_list_id = x0.MajorID
+			left join sys.database_scoped_credentials dsc on x0.ClassID = 32 and dsc.credential_id = x0.MajorID
+			left join sys.external_languages el on x0.ClassID = 34 and el.external_language_id = x0.MajorID
+	),
+	GrantChain as
+	(
+		select	x1.ClassID, x1.MajorID, x1.MinorID, x1.PermissionState, x1.GrantorPrincipalID, x1.GranteePrincipalID,
+				0 Depth,
+				cast(N',' + cast(x1.GrantorPrincipalID as nvarchar(20)) + N',' + cast(x1.GranteePrincipalID as nvarchar(20)) + N',' as nvarchar(max)) Visited
+		from x1
+		where x1.TargetClause is not null
+			and (x1.GrantorPrincipalID = 1 or x1.GrantorPrincipalID = isnull(x1.OwnerPrincipalID, 1))
+		union all
+		select	c.ClassID, c.MajorID, c.MinorID, c.PermissionState, c.GrantorPrincipalID, c.GranteePrincipalID,
+				p.Depth + 1,
+				p.Visited + cast(c.GranteePrincipalID as nvarchar(20)) + N','
+		from GrantChain p
+			inner join x1 c on c.TargetClause is not null
+				and c.GrantorPrincipalID = p.GranteePrincipalID
+				and c.GrantorPrincipalID <> 1
+				and c.GrantorPrincipalID <> isnull(c.OwnerPrincipalID, 1)
+				and (
+						(c.ClassID = p.ClassID and c.MajorID = p.MajorID and (c.MinorID = p.MinorID or p.MinorID = 0))
+						or p.ClassID in (0, 3)
+					)
+		where p.PermissionState in ('GRANT_WITH_GRANT_OPTION', 'GRANT')
+			and p.Depth < 32
+			and charindex(N',' + cast(c.GranteePrincipalID as nvarchar(20)) + N',', p.Visited) = 0
+	),
+	PermDepth as
+	(
+		select	ClassID, MajorID, MinorID, GrantorPrincipalID, GranteePrincipalID, min(Depth) GrantDepth
+		from GrantChain
+		group by ClassID, MajorID, MinorID, GrantorPrincipalID, GranteePrincipalID
 	),
 	x2 as
 	(
-		select	'Securable: ' + ClassDesc Type,
-				case
-					when ClassDesc = 'DATABASE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'OBJECT_OR_COLUMN' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on ' + FullObjectName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on ' + FullObjectName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on ' + FullObjectName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on ' + FullObjectName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'SCHEMA' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on schema::' + MajorSchemaName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on schema::' + MajorSchemaName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on schema::' + MajorSchemaName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on schema::' + MajorSchemaName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'DATABASE_PRINCIPAL' then
-						case
-							when DatabasePrincipalType in ('APPLICATION_ROLE') then
-								case
-									when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on application role::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on application role::' + DatabasePrincipalName + ' to ' + TargetUser + ' with grant option;'
-									when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on application role::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on application role::' + DatabasePrincipalName + ' from ' + TargetUser + ';'
-								end
-							when DatabasePrincipalType in ('DATABASE_ROLE') then
-								case
-									when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on role::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on role::' + DatabasePrincipalName + ' to ' + TargetUser + ' with grant option;'
-									when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on role::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on role::' + DatabasePrincipalName + ' from ' + TargetUser + ';'
-								end
-							else
-								case
-									when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on user::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on user::' + DatabasePrincipalName + ' to ' + TargetUser + ' with grant option;'
-									when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on user::' + DatabasePrincipalName + ' to ' + TargetUser + ';'
-									when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on user::' + DatabasePrincipalName + ' from ' + TargetUser + ';'
-								end
-						end
-					when ClassDesc = 'ASSEMBLY' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on assembly::' + AssemblyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on assembly::' + AssemblyName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on assembly::' + AssemblyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on assembly::' + AssemblyName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'TYPE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on type::' + TypeName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on type::' + TypeName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on type::' + TypeName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on type::' + TypeName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'XML_SCHEMA_COLLECTION' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on xml schema collection::' + XMLSchemaCollectionName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on xml schema collection::' + XMLSchemaCollectionName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on xml schema collection::' + XMLSchemaCollectionName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on xml schema collection::' + XMLSchemaCollectionName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'MESSAGE_TYPE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on message type::' + MessageType + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on message type::' + MessageType + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on message type::' + MessageType + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on message type::' + MessageType + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'SERVICE_CONTRACT' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on contract::' + ContractName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on contract::' + ContractName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on contract::' + ContractName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on contract::' + ContractName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'SERVICE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on service::' + ServiceName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on service::' + ServiceName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on service::' + ServiceName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on service::' + ServiceName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'REMOTE_SERVICE_BINDING' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on remote service binding::' + RemoteServiceBindingName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on remote service binding::' + RemoteServiceBindingName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on remote service binding::' + RemoteServiceBindingName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on remote service binding::' + RemoteServiceBindingName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'ROUTE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on route::' + RouteName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on route::' + RouteName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on route::' + RouteName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on route::' + RouteName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'FULLTEXT_CATALOG' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on fulltext catalog::' + FullTextCatalogName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on fulltext catalog::' + FullTextCatalogName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on fulltext catalog::' + FullTextCatalogName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on fulltext catalog::' + FullTextCatalogName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'FULLTEXT_STOPLIST' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on fulltext stoplist::' + FullTextCatalogStopListName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on fulltext stoplist::' + FullTextCatalogStopListName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on fulltext stoplist::' + FullTextCatalogStopListName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on fulltext stoplist::' + FullTextCatalogStopListName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'SYMMETRIC_KEYS' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on symmetric key::' + SymmetricKeyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on symmetric key::' + SymmetricKeyName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on symmetric key::' + SymmetricKeyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on symmetric key::' + SymmetricKeyName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'ASYMMETRIC_KEY' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on asymmetric key::' + AsymmetricKeyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on asymmetric key::' + AsymmetricKeyName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on asymmetric key::' + AsymmetricKeyName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on asymmetric key::' + AsymmetricKeyName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'CERTIFICATE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on certificate::' + CertificateName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on certificate::' + CertificateName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on certificate::' + CertificateName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on certificate::' + CertificateName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'SEARCH_PROPERTY_LIST' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on search property list::' + SearchPropertyListName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on search property list::' + SearchPropertyListName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on search property list::' + SearchPropertyListName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on search property list::' + SearchPropertyListName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'EXTERNAL_LANGUAGE' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on external language::' + LanguageName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on external language::' + LanguageName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on external language::' + LanguageName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on external language::' + LanguageName + ' from ' + TargetUser + ';'
-						end
-					when ClassDesc = 'DATABASE_SCOPED_CREDENTIAL' then
-						case
-							when PermissionState = 'GRANT' then 'grant ' + PermissionType + ' on database scoped credential::' + CredentialName + ' to ' + TargetUser + ';'
-							when PermissionState = 'GRANT_WITH_GRANT_OPTION' then 'grant ' + PermissionType + ' on database scoped credential::' + CredentialName + ' to ' + TargetUser + ' with grant option;'
-							when PermissionState = 'DENY' then 'deny ' + PermissionType + ' on database scoped credential::' + CredentialName + ' to ' + TargetUser + ';'
-							when PermissionState = 'REVOKE' then 'revoke ' + PermissionType + ' on database scoped credential::' + CredentialName + ' from ' + TargetUser + ';'
-						end
+		select	'Securable: ' + x1.ClassDesc Type,
+				x1.TargetUser,
+				x1.ClassDesc,
+				x1.MajorID,
+				x1.MinorID,
+				x1.PermissionState,
+				x1.GrantorPrincipalID,
+				isnull(pd.GrantDepth, 999) GrantDepth,
+				case x1.PermissionState
+					when 'GRANT' then N'grant ' + x1.PermissionType + x1.TargetClause + N' to ' + x1.TargetUser + g.GrantorClause + N';'
+					when 'GRANT_WITH_GRANT_OPTION' then N'grant ' + x1.PermissionType + x1.TargetClause + N' to ' + x1.TargetUser + N' with grant option' + g.GrantorClause + N';'
+					when 'DENY' then N'deny ' + x1.PermissionType + x1.TargetClause + N' to ' + x1.TargetUser + N' cascade' + g.GrantorClause + N';'
+					when 'REVOKE' then N'revoke ' + x1.PermissionType + x1.TargetClause + N' from ' + x1.TargetUser + N' cascade' + g.GrantorClause + N';'
 				end SQL
-			from x1
+		from x1
+			left join PermDepth pd on pd.ClassID = x1.ClassID
+				and pd.MajorID = x1.MajorID
+				and pd.MinorID = x1.MinorID
+				and pd.GrantorPrincipalID = x1.GrantorPrincipalID
+				and pd.GranteePrincipalID = x1.GranteePrincipalID
+			cross apply (
+							select	case
+										when x1.GrantorPrincipalID <> isnull(x1.OwnerPrincipalID, 1)
+											and x1.GrantorPrincipalID <> 1
+											and user_name(x1.GrantorPrincipalID) is not null
+										then N' as ' + quotename(user_name(x1.GrantorPrincipalID))
+										else N''
+									end GrantorClause
+						) g
 	)
-	insert into @ret(Type, SQL)
+	insert into @ret (Type, SQL)
 		select	x2.Type, x2.SQL
 		from x2
 		where x2.SQL is not null
+		order by x2.GrantDepth,
+			x2.MinorID,
+			case x2.PermissionState when 'GRANT_WITH_GRANT_OPTION' then 1 when 'GRANT' then 2 when 'DENY' then 3 else 4 end,
+			x2.TargetUser,
+			x2.ClassDesc,
+			x2.MajorID,
+			x2.GrantorPrincipalID;
 
-	insert into @ret(Type, SQL)
-	select	'RoleMember', 'alter role ' + quotename(r.name) + ' add member ' + quotename(isnull(@TargetUser, p.name)) + ';'
-	from sys.database_principals p
-		inner join sys.database_role_members rm on rm.member_principal_id = p.principal_id
-		inner join sys.database_principals r on r.principal_id = rm.role_principal_id
-	where p.name = @SourceUser
-	return
+	insert into @ret (Type, SQL)
+		select	'RoleMember', N'alter role ' + quotename(r.name) + N' add member ' + quotename(isnull(@CleanTarget, p.name)) + N';'
+		from sys.database_principals p
+			inner join sys.database_role_members rm on rm.member_principal_id = p.principal_id
+			inner join sys.database_principals r on r.principal_id = rm.role_principal_id
+		where (
+					@CleanSource is null
+					and p.type in ('S', 'U', 'G', 'E', 'X', 'C', 'K', 'R')
+					and p.is_fixed_role = 0
+					and p.principal_id not in (0, 1, 3, 4)
+				)
+			or p.name = @CleanSource
+		order by r.name, isnull(@CleanTarget, p.name);
+
+	return;
 end
+go

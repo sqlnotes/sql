@@ -46,12 +46,14 @@ create or alter procedure z.usp_CopyTableSchema
 	@DataCompression varchar(20) = null,
 	@PrintCode bit = 0,
 	@PartitionNumber int = 1,
-	@ShowPlan bit = 0,
-	@DatabaseName nvarchar(max) = null
+	@ShowPlan tinyint = 0,
+	@DatabaseName nvarchar(max) = null,
+	@TargetDatabaseName nvarchar(max) = null,
+	@PlanJson nvarchar(max) = null output
 )
 ```
 
-In preview mode, returns ordered `Ordinal`, `PartName` and `Definition` rows targeting `@DatabaseName` (defaulting to the current database when `null`). In execution mode, creates the table without copying data and protects an existing target unless replacement is explicitly requested. Source partition 1 is used by default; NULL storage and compression options inherit the selected source settings. See [parameter usage, transactions and copy limits](schema-copy.md).
+In preview mode (`@ShowPlan = 1` returns `(Ordinal, PartName, Definition)` and populates `@PlanJson`; `@ShowPlan = 2` populates `@PlanJson` only), targets `@TargetDatabaseName` (defaulting to `@DatabaseName`, then the current database). In execution mode (`@ShowPlan = 0`), creates the table without copying data and protects an existing target unless replacement is explicitly requested. Source partition 1 is used by default; NULL storage and compression options inherit the selected source settings. See [parameter usage, transactions and copy limits](schema-copy.md).
 
 ## z.usp_CreateAllServiceJobs
 

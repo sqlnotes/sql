@@ -2,8 +2,8 @@
 Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
-Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/modules/1070%20Procedures/z.usp_MoveTablePrepare.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-Swap/docs/readme.md#zusp_movetableprepare
+Source: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/modules/1070%20Procedures/z.usp_MoveTablePrepare.sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/030-CopyMoveSwap/docs/move-table.md#zusp_movetableprepare
 
 Prepares an online Sync-backed table rebuild by creating the replacement shadow table
 with all indexes, enabling Change Tracking on the source table, deploying the Sync
@@ -153,10 +153,10 @@ select	@ReplacementExists = iif(
 		while 1 = 1
 		begin
 			declare	@ExtraSuffix nvarchar(16) = iif(@SuffixCounter = 0, N'', N'_' + cast(@SuffixCounter as nvarchar(10)));
-			select	@TargetTable = left(@SourceTable, 114 - len(@SwapSuffix) - len(@ExtraSuffix)) + @SwapSuffix + @ExtraSuffix;
+			select	@TargetTable = left(@SourceTable, 110 - len(@SwapSuffix) - len(@ExtraSuffix)) + @SwapSuffix + @ExtraSuffix;
 			select	@QuotedReplacement = quotename(@SourceSchema) + N'.' + quotename(@TargetTable),
-					@QuotedInterface = quotename(@SourceSchema) + N'.' + quotename(@TargetTable + N'_Interface'),
-					@QuotedTrigger = quotename(@SourceSchema) + N'.' + quotename(N'TRI_' + @TargetTable + N'_Interface');
+					@QuotedInterface = quotename(@SourceSchema) + N'.' + quotename(N'v_' + @TargetTable + N'_z_Interface'),
+					@QuotedTrigger = quotename(@SourceSchema) + N'.' + quotename(N'TRI_v_' + @TargetTable + N'_z_Interface');
 
 			exec @DatabaseExecutor	@CheckExistsSQL, @CheckExistsParams,
 									@QuotedReplacement = @QuotedReplacement,
@@ -171,12 +171,12 @@ select	@ReplacementExists = iif(
 	end
 	else
 	begin
-		if len(@TargetTable) > 114
-			throw 50000, '@Replacement table name cannot exceed 114 characters because generated interface trigger names must fit within 128 characters.', 1;
+		if len(@TargetTable) > 110
+			throw 50000, '@Replacement table name cannot exceed 110 characters because generated interface trigger names must fit within 128 characters.', 1;
 
 		select	@QuotedReplacement = quotename(@SourceSchema) + N'.' + quotename(@TargetTable),
-				@QuotedInterface = quotename(@SourceSchema) + N'.' + quotename(@TargetTable + N'_Interface'),
-				@QuotedTrigger = quotename(@SourceSchema) + N'.' + quotename(N'TRI_' + @TargetTable + N'_Interface');
+				@QuotedInterface = quotename(@SourceSchema) + N'.' + quotename(N'v_' + @TargetTable + N'_z_Interface'),
+				@QuotedTrigger = quotename(@SourceSchema) + N'.' + quotename(N'TRI_v_' + @TargetTable + N'_z_Interface');
 
 		exec @DatabaseExecutor	@CheckExistsSQL, @CheckExistsParams,
 								@QuotedReplacement = @QuotedReplacement,
