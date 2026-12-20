@@ -1,8 +1,8 @@
-# Backup usage
+# Using Backup
 
-[Subsystem](readme.md) | [Object reference](reference/readme.md)
+[Backup](readme.md) · [Architecture and troubleshooting](architecture.md) · [Object reference](reference/readme.md)
 
-Run these calls from the database containing Schema Z. Both `z.usp_BackupDatabase` and `z.usp_RestoreDatabase` (with `@ShowPlan = 0`) execute without returning result sets, log every step and failure to [z.BackupRestoreHistory](reference/backup-restore-history.md#zbackuprestorehistory), and raise an error if any failure is recorded for that run.
+Run these calls from the database containing Schema Z. Both [z.usp_BackupDatabase](reference/z.usp_BackupDatabase.md) and [z.usp_RestoreDatabase](reference/z.usp_RestoreDatabase.md) (with `@ShowPlan = 0`) execute without returning result sets, log every step and failure to [z.BackupRestoreHistory](reference/z.BackupRestoreHistory.md), and raise an error if any failure is recorded for that run.
 
 ## Back up databases
 
@@ -74,7 +74,7 @@ exec z.usp_BackupDatabase
 	@Threads = 3;
 ```
 
-Tasks are queued largest-first via [worker pools](../../010-Jobs/docs/architecture.md#worker-pools), share one `BatchID` in `z.BackupRestoreHistory`, and raise summary error `50000` if any database failed or did not complete. See [z.usp_BackupDatabase reference](reference/z.usp_BackupDatabase.md).
+Tasks are queued largest-first via [worker pools](../../010-Jobs/docs/architecture.md#worker-pools), share one `BatchID` in [z.BackupRestoreHistory](reference/z.BackupRestoreHistory.md), and raise summary error `50000` if any database failed or did not complete. See [z.usp_BackupDatabase](reference/z.usp_BackupDatabase.md) for the complete contract.
 
 ## Restore databases
 
@@ -89,7 +89,7 @@ exec z.usp_RestoreDatabase
 	@ShowPlan = 1;
 ```
 
-Set `@ShowPlan = 0` (default) to execute silently and log each step and failure to `z.BackupRestoreHistory`:
+Set `@ShowPlan = 0` (default) to execute silently and log each step and failure to [z.BackupRestoreHistory](reference/z.BackupRestoreHistory.md):
 
 - **Explicit `@TargetDatabaseName`**: Initializes a missing target from the unique full-backed source (allowing rename) or the unique name-matched source in a multi-database folder, continues a matching `RESTORING`/`STANDBY` target (ignoring newer fulls), or replaces another existing state when `@ReplaceExisting = 1` (default).
 - **Automatic mode (`@TargetDatabaseName IS NULL`)**: Processes each eligible user database under its source name (optionally filtered with `@Databases` and `@ExcludedDatabases`), initializing missing targets, continuing `RESTORING`/`STANDBY` targets, deferring sources without a full, and skipping `ONLINE`, unavailable, system, and replication distribution databases.
@@ -97,7 +97,7 @@ Set `@ShowPlan = 0` (default) to execute silently and log each step and failure 
 - **Recovery and connections**: Defaults to `@RecoveryType = 'NORECOVERY'` and `@DropConnections = 1` (`SINGLE_USER WITH ROLLBACK IMMEDIATE` on existing `ONLINE` targets with pending commands). Choose `'RECOVERY'` to bring targets online or `'STANDBY'` for read access between restores.
 - **File destinations**: Explicit `@DataFolder` / `@LogFolder` win independently; unspecified folders follow `@UseDefaultFolder = 1` (instance defaults) or `0` (backup original directories). During continuation, existing files stay in place and folder options apply only to newly introduced files.
 - **Single-object URLs**: HTTP(S) and S3 `@BackupPath` values identify one backup object (no remote folder discovery) using preconfigured SQL Server credentials.
-- **Extra options**: `@OtherRestoreOptions` defaults to `N'stats = 10'`; pass `null` to omit extras. Procedure-managed clauses are stripped automatically.
+- **Extra options**: `@OtherRestoreOptions` defaults to `N'stats = 10'`; pass `null` to omit extras. Procedure-managed clauses are stripped automatically via [z.fn_FilterRestoreOptions](reference/z.fn_FilterRestoreOptions.md).
 
 Pass `@Threads > 1` to restore multiple databases concurrently through temporary SQL Server Agent worker jobs (single-database targets, single-database files/URLs, and runs with at most one executable database run inline without SQL Agent):
 
@@ -109,4 +109,31 @@ exec z.usp_RestoreDatabase
 	@Threads = 4;
 ```
 
-See [z.usp_RestoreDatabase reference](reference/z.usp_RestoreDatabase.md) for the complete contract.
+See [z.usp_RestoreDatabase](reference/z.usp_RestoreDatabase.md) for the complete contract.
+
+## Inspect execution history and live activity
+
+```sql
+-- Recent subsystem backup and restore steps (including failures)
+select top (100)
+	HistoryID, BatchID, Operation, DatabaseName, SourceDatabaseName,
+	BackupType, RecoveryType, IsCopyOnly, Status, DurationMs,
+	StartTime, EndTime, ErrorNumber, ErrorMessage, BackupFile
+from z.BackupRestoreHistory
+order by HistoryID desc;
+
+-- Native msdb backup sets and restore history
+select top (50) DatabaseName, BackupType, BackupFinishDate, Duration, CompressedBackupSizeMB, MediaPaths
+from z.v_BackupHistory
+where DatabaseName = N'Application'
+order by BackupFinishDate desc, BackupSetID desc;
+
+select top (50) DestinationDatabaseName, SourceDatabaseName, RestoreType, RestoreStartDate, MediaPaths
+from z.v_RestoreHistory
+where DestinationDatabaseName = N'Application_Test'
+order by RestoreHistoryID desc;
+
+-- Currently running native BACKUP or RESTORE commands
+select SessionID, Command, Status, PercentComplete, ElapsedDuration, EstimatedRemainingDuration, WaitType
+from z.v_BackupRestoreRequests;
+```

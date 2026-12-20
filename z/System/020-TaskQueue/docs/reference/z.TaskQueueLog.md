@@ -6,7 +6,7 @@
 
 Stores partition-managed audit history of every committed change to [z.TaskQueueBatch](z.TaskQueueBatch.md) and [z.TaskQueueTasks](z.TaskQueueTasks.md), as well as diagnostic error and job-lifecycle entries written directly by [z.usp_TaskQueueExecuteBatch](z.usp_TaskQueueExecuteBatch.md) and [z.usp_TaskQueueExecuteBatchWorker](z.usp_TaskQueueExecuteBatchWorker.md).
 
-Stored on `PS_SchemaZPartitionGeneric(LogID)` with `PAGE` compression so the [Partition module](../../../010-Partition/docs/reference/retention.md) manages partition boundaries and retention. Use `z.fn_ZSequenceIDToDatetime(LogID)` to decode the UTC timestamp of any log row to the second.
+Stored on `PS_SchemaZPartitionGeneric(LogID)` with `PAGE` compression so the [Partition module](../../../010-Partition/docs/reference/z.usp_ForcePartitionRetentionPolicy.md) manages partition boundaries and retention. Use `z.fn_ZSequenceIDToDatetime(LogID)` to decode the UTC timestamp of any log row to the second.
 
 ## Columns and defaults
 

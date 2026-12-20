@@ -1,6 +1,6 @@
 # z.fn_TraceLongRunningQueryByDay
 
-[Monitoring](../readme.md) | [Source](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByDay.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByDay.sql)
 
 ## Purpose and behavior
 
@@ -22,4 +22,4 @@ Returns Date and counts labelled [1.3-5], [5-10], [10-15], [15-20], [20-25], [25
 
 Direct SQL object dependencies: `z.TraceLongRunningQuery`, `z.fn_GenerateZSequenceID`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

@@ -1,6 +1,6 @@
 # z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport.sql)
 
 ## Purpose and behavior
 
@@ -26,4 +26,4 @@ Returns no rows; query the saved snapshot table and join to the report on `Trace
 
 Direct SQL object dependencies: `z.TraceBlockedProcessReport`, `z.TraceBlockedProcessReportActiveSessions`, `z.v_ActiveSessions`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

@@ -1,6 +1,6 @@
 # z.usp_CollectPerformanceCounters
 
-[Object index](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectPerformanceCounters.sql) | [Table](../../baseline/2020%20Tables/z.PerformanceCounters.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectPerformanceCounters.sql) | [Table](z.PerformanceCounters.md)
 
 Records SQL Server performance-counter history for later queries and charts. It samples the selection in `z.v_PerformanceCountersDefault`, saves the results in `z.PerformanceCounters`, and calculates rates and averages for counter types that need successive readings.
 

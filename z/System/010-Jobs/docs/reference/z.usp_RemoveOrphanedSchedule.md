@@ -26,4 +26,4 @@ Direct SQL object dependencies: `z.fn_ResourceSQLScheduleOperation`, `z.fn_GetSc
 
 Shared dependency: `z.usp_AcquireSemaphore`. Native dependencies: `msdb.dbo.sp_delete_schedule`, `msdb.dbo.sp_help_schedule`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

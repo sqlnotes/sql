@@ -84,4 +84,4 @@ Direct SQL object dependencies: `z.fn_ValidateScheduleParameter`, `z.fn_ToSQLAge
 
 Native dependencies: `msdb.dbo.sp_add_category`, `msdb.dbo.sp_add_job`, `msdb.dbo.sp_add_jobserver`, `msdb.dbo.sp_add_jobstep`, `msdb.dbo.sp_attach_schedule`, `msdb.dbo.sp_detach_schedule`, `msdb.dbo.sp_delete_jobstep`, `msdb.dbo.sp_update_job`, `msdb.dbo.sp_update_jobstep`, `msdb.dbo.syscategories`, `msdb.dbo.sysjobs`, `sys.server_principals`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

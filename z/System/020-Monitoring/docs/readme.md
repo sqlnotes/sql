@@ -2,22 +2,14 @@
 
 [System documentation](../../docs/readme.md)
 
-Use Monitoring to answer what is running now, what caused a recent problem, and how resource or storage use changes over time. Live views show current requests and space use. Collectors save request snapshots, performance readings and selected diagnostic events for later investigation.
+Monitoring provides live diagnostic views and explicit history collectors for SQL Server activity, storage space, CPU/memory utilization, performance counters, Extended Events, and SQL Trace presets. Live views answer what is running right now; collectors persist point-in-time snapshots, time-series readings, and diagnostic events for post-incident analysis.
 
-## Start here
-
-- [Usage and examples](usage.md)
-- [Architecture and dependencies](architecture.md)
-- [Error and long-running query Extended Events](reference/extended-events.md)
+- [Usage and diagnostic workflows](usage.md)
+- [Architecture and troubleshooting](architecture.md)
 - [Object reference](reference/readme.md)
-- [Troubleshooting and current limitations](troubleshooting.md)
 
-## Operational scope
+## Operational scope and prerequisites
 
-Start with [live views](usage.md#examples) for an immediate check. Use [CPU/memory](reference/z.usp_CollectCPUMemoryStats.md) or [performance-counter history](reference/z.usp_CollectPerformanceCounters.md) for trends, [Extended Events](reference/extended-events.md) for errors and slow queries, or the [SQL Trace presets](reference/z.usp_CollectTrace.md) for blocking and file-growth diagnostics as well. Collection must be called or scheduled explicitly.
-
-Snapshots capture requests at collection time, not a full session history. Query text, plans, login names, and client details can be sensitive. Database Mail configuration is an administrative operation that changes server settings and msdb; it is not a health-only check.
-
-## Prerequisites
-
-System supplies z.SeqGeneralID, PS_SchemaZPartitionGeneric and PS_SchemaZPartitionGenericDateTime. Server DMVs, Extended Events, and msdb Database Mail supply external data. System orchestration can schedule collection through Jobs. [Trace](../../010-Trace/docs/readme.md) supplies the SQL Trace framework for monitoring presets and installs before Monitoring.
+- **Live views vs. collectors**: Query live views (`z.v_ActiveSessions`, `z.v_ObjectSpaceUsed`, `z.v_IndexSpaceUsed`, `z.v_CPUMemoryStats`, `z.v_PerformanceCounters`) directly for immediate inspection. Call or schedule collectors explicitly (`z.usp_TakeSnapshotActiveSessions`, `z.usp_CollectCPUMemoryStats`, `z.usp_CollectPerformanceCounters`, `z.usp_CollectSystemHealthEvents`, `z.usp_CollectErrorEvents`, `z.usp_CollectLongRunningQueryEvents`, `z.usp_CollectTrace`) to retain history—installation creates no jobs and starts no collection or server event sessions.
+- **Data sensitivity**: Active-session snapshots and query/error events capture SQL text, execution plans, login names, and client details; restrict table access accordingly. `z.usp_CheckDatabaseMail` reconfigures server and `msdb` mail settings rather than performing a read-only check.
+- **Dependencies**: Requires the shared System foundation (`z.SeqGeneralID`, `PS_SchemaZPartitionGeneric`, `PS_SchemaZPartitionGenericDateTime`, and `z.usp_AcquireSemaphore`), server DMV/XE permissions (`VIEW SERVER STATE` on SQL Server 2019 or `VIEW SERVER PERFORMANCE STATE` on SQL Server 2022+, plus event-session privileges when creating/starting XE sessions), and [Trace](../../010-Trace/docs/readme.md) for the SQL Trace monitoring presets.

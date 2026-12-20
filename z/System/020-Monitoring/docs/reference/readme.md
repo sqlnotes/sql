@@ -1,45 +1,72 @@
-# Monitoring object index
+# Monitoring reference
 
-[Subsystem](../readme.md) | [System](../../../docs/readme.md)
+[Monitoring](../readme.md)
 
-Find live diagnostic views, stored history, collectors and summaries below. Use [usage](../usage.md) to choose a workflow; each reference explains its inputs, results and limits and links to the SQL definition. [Architecture](../architecture.md) explains how live sources and saved history fit together.
+Choose an object below to inspect table schemas, live diagnostic views, XML/summary functions, or history collectors. Start with [usage and diagnostic workflows](../usage.md) for copy-pasteable queries, and see [architecture and troubleshooting](../architecture.md) for pipeline diagrams, storage conventions, and operational limits.
 
-| Object | Documentation | Definition |
-| --- | --- | --- |
-| `z.ActiveSessions` | [Reference](supporting-objects.md#zactivesessions) | [SQL](../../baseline/2020%20Tables/z.ActiveSessions.sql) |
-| `z.SystemHealthEvent` | [Reference](supporting-objects.md#zsystemhealthevent) | [SQL](../../baseline/2020%20Tables/z.SystemHealthEvent.sql) |
-| `z.fn_ExtractSystemHealthEvent` | [Reference](z.fn_ExtractSystemHealthEvent.md) | [SQL](../../modules/1010%20Functions/z.fn_ExtractSystemHealthEvent.sql) |
-| `z.usp_CheckDatabaseMail` | [Reference](z.usp_CheckDatabaseMail.md) | [SQL](../../modules/1070%20Procedures/z.usp_CheckDatabaseMail.sql) |
-| `z.usp_CollectSystemHealthEvents` | [Reference](z.usp_CollectSystemHealthEvents.md) | [SQL](../../modules/1070%20Procedures/z.usp_CollectSystemHealthEvents.sql) |
-| `z.usp_TakeSnapshotActiveSessions` | [Reference](z.usp_TakeSnapshotActiveSessions.md) | [SQL](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessions.sql) |
-| `z.v_ActiveSessions` | [Reference](supporting-objects.md#zv_activesessions) | [SQL](../../modules/1020%20Views/z.v_ActiveSessions.sql) |
-| `z.v_ActiveSessionsNoPlan` | [Reference](supporting-objects.md#zv_activesessionsnoplan) | [SQL](../../modules/1020%20Views/z.v_ActiveSessionsNoPlan.sql) |
-| `z.CPUMemoryStats` | [Reference](supporting-objects.md#zcpumemorystats) | [SQL](../../baseline/2020%20Tables/z.CPUMemoryStats.sql) |
-| `z.usp_CollectCPUMemoryStats` | [Reference](z.usp_CollectCPUMemoryStats.md) | [SQL](../../modules/1070%20Procedures/z.usp_CollectCPUMemoryStats.sql) |
-| `z.v_CPUMemoryStats` | [Reference](supporting-objects.md#zv_cpumemorystats) | [SQL](../../modules/1020%20Views/z.v_CPUMemoryStats.sql) |
-| `z.v_IndexSpaceUsed` | [Reference](supporting-objects.md#zv_indexspaceused) | [SQL](../../modules/1020%20Views/z.v_IndexSpaceUsed.sql) |
-| `z.PerformanceCounters` | [Reference](z.usp_CollectPerformanceCounters.md) | [SQL](../../baseline/2020%20Tables/z.PerformanceCounters.sql) |
-| `z.usp_CollectPerformanceCounters` | [Reference](z.usp_CollectPerformanceCounters.md) | [SQL](../../modules/1070%20Procedures/z.usp_CollectPerformanceCounters.sql) |
-| `z.v_PerformanceCounters` | [Reference](supporting-objects.md#zv_performancecounters) | [SQL](../../modules/1030%20Views/z.v_PerformanceCounters.sql) |
-| `z.v_PerformanceCountersDefault` | [Reference](supporting-objects.md#zv_performancecountersdefault) | [SQL](../../modules/1030%20Views/z.v_PerformanceCountersDefault.sql) |
-| `z.v_PerformanceCounterTypes` | [Reference](supporting-objects.md#zv_performancecountertypes) | [SQL](../../modules/1020%20Views/z.v_PerformanceCounterTypes.sql) |
-| `z.v_ObjectSpaceUsed` | [Reference](supporting-objects.md#zv_objectspaceused) | [SQL](../../modules/1020%20Views/z.v_ObjectSpaceUsed.sql) |
-| `z.TraceBlockedProcessReportActiveSessions` | [Reference](supporting-objects.md#ztraceblockedprocessreportactivesessions) | [SQL](../../baseline/2020%20Tables/z.TraceBlockedProcessReportActiveSessions.sql) |
-| `z.TraceBlockedProcessReport` | [Reference](supporting-objects.md#ztraceblockedprocessreport) | [SQL](../../baseline/2020%20Tables/z.TraceBlockedProcessReport.sql) |
-| `z.TraceError` | [Reference](supporting-objects.md#ztraceerror) | [SQL](../../baseline/2020%20Tables/z.TraceError.sql) |
-| `z.TraceFileAutoGrowActiveSessions` | [Reference](supporting-objects.md#ztracefileautogrowactivesessions) | [SQL](../../baseline/2020%20Tables/z.TraceFileAutoGrowActiveSessions.sql) |
-| `z.TraceFileAutoGrow` | [Reference](supporting-objects.md#ztracefileautogrow) | [SQL](../../baseline/2020%20Tables/z.TraceFileAutoGrow.sql) |
-| `z.TraceLongRunningQuery` | [Reference](supporting-objects.md#ztracelongrunningquery) | [SQL](../../baseline/2020%20Tables/z.TraceLongRunningQuery.sql) |
-| `z.fn_TraceLongRunningQueryByHour` | [Reference](z.fn_TraceLongRunningQueryByHour.md) | [SQL](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByHour.sql) |
-| `z.fn_TraceLongRunningQueryByDay` | [Reference](z.fn_TraceLongRunningQueryByDay.md) | [SQL](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByDay.sql) |
-| `z.usp_CollectTrace` | [Reference](z.usp_CollectTrace.md) | [SQL](../../modules/1070%20Procedures/z.usp_CollectTrace.sql) |
-| `z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport` | [Reference](z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport.md) | [SQL](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport.sql) |
-| `z.usp_TakeSnapshotActiveSessionsForFileAutoGrow` | [Reference](z.usp_TakeSnapshotActiveSessionsForFileAutoGrow.md) | [SQL](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForFileAutoGrow.sql) |
-| `z.usp_CreateErrorEventSession` | [Reference](extended-events.md#zusp_createerroreventsession) | [SQL](../../modules/1070%20Procedures/z.usp_CreateErrorEventSession.sql) |
-| `z.usp_CreateLongRunningQueryEventSession` | [Reference](extended-events.md#zusp_createlongrunningqueryeventsession) | [SQL](../../modules/1070%20Procedures/z.usp_CreateLongRunningQueryEventSession.sql) |
-| `z.usp_CollectErrorEvents` | [Reference](extended-events.md#zusp_collecterrorevents) | [SQL](../../modules/1070%20Procedures/z.usp_CollectErrorEvents.sql) |
-| `z.usp_CollectLongRunningQueryEvents` | [Reference](extended-events.md#zusp_collectlongrunningqueryevents) | [SQL](../../modules/1070%20Procedures/z.usp_CollectLongRunningQueryEvents.sql) |
-| `z.fn_ExtractErrorEvent` | [Reference](extended-events.md#zfn_extracterrorevent) | [SQL](../../modules/1010%20Functions/z.fn_ExtractErrorEvent.sql) |
-| `z.fn_ExtractLongRunningQueryEvent` | [Reference](extended-events.md#zfn_extractlongrunningqueryevent) | [SQL](../../modules/1010%20Functions/z.fn_ExtractLongRunningQueryEvent.sql) |
-| `z.ErrorEvent` | [Reference](extended-events.md#zerrorevent) | [SQL](../../baseline/2020%20Tables/z.ErrorEvent.sql) |
-| `z.LongRunningQueryEvent` | [Reference](extended-events.md#zlongrunningqueryevent) | [SQL](../../baseline/2020%20Tables/z.LongRunningQueryEvent.sql) |
+## Tables
+
+| Object | Responsibility |
+| --- | --- |
+| [z.ActiveSessions](z.ActiveSessions.md) | Point-in-time active-request snapshots captured by `z.usp_TakeSnapshotActiveSessions` |
+| [z.CPUMemoryStats](z.CPUMemoryStats.md) | Retained SQL Server CPU and memory history (at most one row per local second) |
+| [z.ErrorEvent](z.ErrorEvent.md) | Decoded SQL Server error Extended Events with UTC timestamp and original XML |
+| [z.LongRunningQueryEvent](z.LongRunningQueryEvent.md) | Decoded slow query completion Extended Events with UTC timestamp and original XML |
+| [z.PerformanceCounters](z.PerformanceCounters.md) | Sampled raw and calculated SQL Server performance-counter history (UTC) |
+| [z.SystemHealthEvent](z.SystemHealthEvent.md) | Deduplicated `system_health` Extended Events with UTC timestamp, MD5 hash, and XML |
+| [z.TraceBlockedProcessReport](z.TraceBlockedProcessReport.md) | Blocked-process report events captured by the Monitoring SQL Trace preset |
+| [z.TraceBlockedProcessReportActiveSessions](z.TraceBlockedProcessReportActiveSessions.md) | Active-request snapshots correlated with blocked-process trace events via `TraceSequence` |
+| [z.TraceError](z.TraceError.md) | SQL error events captured by the Monitoring SQL Trace preset |
+| [z.TraceFileAutoGrow](z.TraceFileAutoGrow.md) | Data-file and log-file auto-growth events captured by the Monitoring SQL Trace preset |
+| [z.TraceFileAutoGrowActiveSessions](z.TraceFileAutoGrowActiveSessions.md) | Active-request snapshots correlated with file-growth trace events via `TraceSequence` |
+| [z.TraceLongRunningQuery](z.TraceLongRunningQuery.md) | Slow-query events (`> 1.3 s`) captured by the Monitoring SQL Trace preset |
+
+## Views
+
+| Object | Responsibility |
+| --- | --- |
+| [z.v_ActiveSessions](z.v_ActiveSessions.md) | Live executing requests (excluding `@@SPID`) with SQL text, XML query plans, waits, and blocker details |
+| [z.v_ActiveSessionsNoPlan](z.v_ActiveSessionsNoPlan.md) | Same columns as `z.v_ActiveSessions` with typed `NULL` `QueryPlan` and no plan DMV lookup |
+| [z.v_CPUMemoryStats](z.v_CPUMemoryStats.md) | Recent CPU and memory readings decoded from `RING_BUFFER_SCHEDULER_MONITOR` |
+| [z.v_IndexSpaceUsed](z.v_IndexSpaceUsed.md) | Per-index-partition row counts and used, reserved, free, in-row, LOB, and overflow space |
+| [z.v_ObjectSpaceUsed](z.v_ObjectSpaceUsed.md) | Per-object aggregated row counts, reserved, data, index, and unused space in KB |
+| [z.v_PerformanceCounters](z.v_PerformanceCounters.md) | Live `sys.dm_os_performance_counters` rows enriched with counter-type names and descriptions |
+| [z.v_PerformanceCountersDefault](z.v_PerformanceCountersDefault.md) | Curated subset of live performance counters sampled by `z.usp_CollectPerformanceCounters` |
+| [z.v_PerformanceCounterTypes](z.v_PerformanceCounterTypes.md) | Static lookup describing SQL Server's six documented performance counter types |
+
+## Functions
+
+| Object | Responsibility |
+| --- | --- |
+| [z.fn_ExtractErrorEvent](z.fn_ExtractErrorEvent.md) | Pure XML inline decoder for `error_reported` ring-buffer payloads |
+| [z.fn_ExtractLongRunningQueryEvent](z.fn_ExtractLongRunningQueryEvent.md) | Pure XML inline decoder for query-completion ring-buffer payloads |
+| [z.fn_ExtractSystemHealthEvent](z.fn_ExtractSystemHealthEvent.md) | Pure XML inline decoder for `system_health` ring-buffer payloads with UTC normalization and MD5 hash |
+| [z.fn_TraceLongRunningQueryByDay](z.fn_TraceLongRunningQueryByDay.md) | Aggregates retained `z.TraceLongRunningQuery` rows by calendar day and duration bucket |
+| [z.fn_TraceLongRunningQueryByHour](z.fn_TraceLongRunningQueryByHour.md) | Aggregates retained `z.TraceLongRunningQuery` rows by date/hour and duration bucket |
+
+## Snapshot & Trace Preset Procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_TakeSnapshotActiveSessions](z.usp_TakeSnapshotActiveSessions.md) | Appends current `z.v_ActiveSessions` rows into `z.ActiveSessions` |
+| [z.usp_CollectTrace](z.usp_CollectTrace.md) | Creates, starts, and synchronously collects the four Monitoring SQL Trace presets on one connection |
+| [z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport](z.usp_TakeSnapshotActiveSessionsForBlockedProcessReport.md) | Trace callback saving active requests (without query plans) for blocked-process reports with noise suppression |
+| [z.usp_TakeSnapshotActiveSessionsForFileAutoGrow](z.usp_TakeSnapshotActiveSessionsForFileAutoGrow.md) | Trace callback saving active requests (via `z.v_ActiveSessionsNoPlan`) for file auto-growth events |
+
+## Resource & Mail Procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_CollectCPUMemoryStats](z.usp_CollectCPUMemoryStats.md) | Persists latest per-second CPU/memory observations from `z.v_CPUMemoryStats` into `z.CPUMemoryStats` |
+| [z.usp_CollectPerformanceCounters](z.usp_CollectPerformanceCounters.md) | Samples `z.v_PerformanceCountersDefault` at `@Interval` for `@Duration` and persists calculated metrics to `z.PerformanceCounters` |
+| [z.usp_CheckDatabaseMail](z.usp_CheckDatabaseMail.md) | Configures server Database Mail and `msdb` profile/account settings for Office 365 SMTP |
+
+## Extended Events Procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_CollectSystemHealthEvents](z.usp_CollectSystemHealthEvents.md) | Reads the running `system_health` ring buffer, filters noisy events, and saves new rows to `z.SystemHealthEvent` |
+| [z.usp_CreateErrorEventSession](z.usp_CreateErrorEventSession.md) | Idempotently creates and starts the `SchemaZ Error Events` server Extended Events session |
+| [z.usp_CollectErrorEvents](z.usp_CollectErrorEvents.md) | Ensures the error session is running and persists deduplicated error events to `z.ErrorEvent` |
+| [z.usp_CreateLongRunningQueryEventSession](z.usp_CreateLongRunningQueryEventSession.md) | Idempotently creates and starts the `SchemaZ Long Running Query Events` server Extended Events session |
+| [z.usp_CollectLongRunningQueryEvents](z.usp_CollectLongRunningQueryEvents.md) | Ensures the slow-query session is running and persists deduplicated completion events to `z.LongRunningQueryEvent` |

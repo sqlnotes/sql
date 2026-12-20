@@ -1,27 +1,50 @@
-# Backup object index
+# Backup object reference
 
-[Subsystem](../readme.md) | [System](../../../docs/readme.md)
+[Backup](../readme.md)
 
-Choose a backup, restore, cleanup or inspection object below. Each reference explains its inputs, results and operational requirements and links to the defining SQL. Start with [usage](../usage.md) for complete calls, or [architecture](../architecture.md) for how the operations fit together.
+Choose an object below to run backups, restores, filesystem retention, snapshots, S3 credential management, backup media inspection, or history reporting. Start with [usage and examples](../usage.md) for complete calls, and see [architecture and troubleshooting](../architecture.md) for execution diagrams, planning rules, and operational limits.
 
-| Object | Documentation | Definition |
-| --- | --- | --- |
-| `z.usp_BackupDatabase_Full` | [Reference](z.usp_BackupDatabase_Full.md) | [SQL](../../modules/1070%20Procedures/z.usp_BackupDatabase_Full.sql) |
-| `z.usp_BackupDatabase_Log` | [Reference](z.usp_BackupDatabase_Log.md) | [SQL](../../modules/1070%20Procedures/z.usp_BackupDatabase_Log.sql) |
-| `z.usp_BackupDatabase` | [Reference](z.usp_BackupDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_BackupDatabase.sql) |
-| `z.usp_RestoreDatabase` | [Reference](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabase.sql) |
-| `z.usp_RestoreDatabaseGeneratePlan` | [Implementation helper](z.usp_RestoreDatabase.md) | [SQL](../../modules/1070%20Procedures/z.usp_RestoreDatabaseGeneratePlan.sql) |
-| `z.fn_FilterRestoreOptions` | [Implementation helper](z.usp_RestoreDatabase.md#extra-restore-options-and-readable-sql) | [SQL](../../modules/1010%20Functions/z.fn_FilterRestoreOptions.sql) |
-| `z.usp_CleanupDatabaseBackups` | [Reference](z.usp_CleanupDatabaseBackups.md) | [SQL](../../modules/1070%20Procedures/z.usp_CleanupDatabaseBackups.sql) |
-| `z.usp_CreateDatabaseSnapshot` | [Reference](z.usp_CreateDatabaseSnapshot.md) | [SQL](../../modules/1070%20Procedures/z.usp_CreateDatabaseSnapshot.sql) |
-| `z.BackupRestoreHistory` | [Reference](backup-restore-history.md#zbackuprestorehistory) | [SQL](../../baseline/2020%20Tables/z.BackupRestoreHistory.sql) |
-| `z.v_BackupRestore` | [Reference](supporting-objects.md#zv_backuprestore) | [SQL](../../modules/1020%20Views/z.v_BackupRestore.sql) |
-| `z.v_BackupHistory` | [Reference](backup-restore-history.md#zv_backuphistory) | [SQL](../../modules/1020%20Views/z.v_BackupHistory.sql) |
-| `z.v_RestoreHistory` | [Reference](backup-restore-history.md#zv_restorehistory) | [SQL](../../modules/1020%20Views/z.v_RestoreHistory.sql) |
-| `z.v_BackupRestoreRequests` | [Reference](backup-restore-history.md#zv_backuprestorerequests) | [SQL](../../modules/1020%20Views/z.v_BackupRestoreRequests.sql) |
-| `z.usp_CreateS3BackupCredential` | [Reference](z.usp_CreateS3BackupCredential.md) | [SQL](../../modules/1070%20Procedures/z.usp_CreateS3BackupCredential.sql) |
-| `z.usp_ReadBackupHeader` | [Reference](z.usp_ReadBackupHeader.md) | [SQL](../../modules/1070%20Procedures/z.usp_ReadBackupHeader.sql) |
-| `z.usp_ReadBackupFileList` | [Reference](z.usp_ReadBackupFileList.md) | [SQL](../../modules/1070%20Procedures/z.usp_ReadBackupFileList.sql) |
-| `z.fn_DecodeBackupHeader` | [Reference](z.fn_DecodeBackupHeader.md) | [SQL](../../modules/1010%20Functions/z.fn_DecodeBackupHeader.sql) |
-| `z.fn_DecodeBackupFileList` | [Reference](z.fn_DecodeBackupFileList.md) | [SQL](../../modules/1010%20Functions/z.fn_DecodeBackupFileList.sql) |
-| `z.fn_DecodeBackupFileName` | [Reference](z.fn_DecodeBackupFileName.md) | [SQL](../../modules/1010%20Functions/z.fn_DecodeBackupFileName.sql) |
+## Table
+
+| Object | Responsibility |
+| --- | --- |
+| [z.BackupRestoreHistory](z.BackupRestoreHistory.md) | Partition-managed execution log for every step and failure from `z.usp_BackupDatabase` and `z.usp_RestoreDatabase` |
+
+## Views
+
+| Object | Responsibility |
+| --- | --- |
+| [z.v_BackupHistory](z.v_BackupHistory.md) | One row per recorded `msdb` backup set with aggregated media paths, durations, sizes, LSNs, and recovery GUIDs |
+| [z.v_RestoreHistory](z.v_RestoreHistory.md) | One row per recorded `msdb` restore operation, retaining rows even when source backup-set metadata is absent |
+| [z.v_BackupRestore](z.v_BackupRestore.md) | Combined `msdb` backup, media-family, and restore history (may return multiple rows per backup set) |
+| [z.v_BackupRestoreRequests](z.v_BackupRestoreRequests.md) | Active native `BACKUP` and `RESTORE` requests from server DMVs with progress, waits, and statement text |
+
+## Functions
+
+| Object | Responsibility |
+| --- | --- |
+| [z.fn_DecodeBackupHeader](z.fn_DecodeBackupHeader.md) | Decodes JSON output from `z.usp_ReadBackupHeader` into typed backup-header rows |
+| [z.fn_DecodeBackupFileList](z.fn_DecodeBackupFileList.md) | Decodes JSON output from `z.usp_ReadBackupFileList` into typed logical/physical file rows |
+| [z.fn_DecodeBackupFileName](z.fn_DecodeBackupFileName.md) | Parses Schema Z standard backup filenames into server, instance, database, timestamp, and backup-type metadata |
+| [z.fn_FilterBackupOptions](z.fn_FilterBackupOptions.md) | Strips comments and procedure-managed clauses (`COMPRESSION`, `NO_COMPRESSION`, `DIFFERENTIAL`, `COPY_ONLY`) from `@OtherBackupOptions` |
+| [z.fn_FilterRestoreOptions](z.fn_FilterRestoreOptions.md) | Strips procedure-managed clauses (`RECOVERY`, `NORECOVERY`, `STANDBY`, `REPLACE`, `FILE`, `MOVE`) from `@OtherRestoreOptions` |
+
+## Backup, retention, and snapshot procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_BackupDatabase](z.usp_BackupDatabase.md) | Backs up selected databases sequentially (`@Threads = 1`) or concurrently (`@Threads > 1` via WorkerPool) to disk or URL with optional retention |
+| [z.usp_BackupDatabase_Full](z.usp_BackupDatabase_Full.md) | Parameterless scheduling wrapper for compressed full backups of `AllDatabases` to a fixed UNC destination |
+| [z.usp_BackupDatabase_Log](z.usp_BackupDatabase_Log.md) | Parameterless scheduling wrapper for compressed log backups of `AllDatabases` (skipping `SIMPLE`) to a fixed UNC destination |
+| [z.usp_CleanupDatabaseBackups](z.usp_CleanupDatabaseBackups.md) | Deletes expired filesystem backup files by backup type while optionally preserving the latest recovery chain |
+| [z.usp_CreateDatabaseSnapshot](z.usp_CreateDatabaseSnapshot.md) | Creates a native read-only database snapshot with sparse files beside the source data files |
+
+## Restore and metadata procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_RestoreDatabase](z.usp_RestoreDatabase.md) | Discovers, plans, previews (`@ShowPlan = 1`), and restores (`@ShowPlan = 0`) one or more user databases sequentially or concurrently |
+| [z.usp_RestoreDatabaseGeneratePlan](z.usp_RestoreDatabaseGeneratePlan.md) | Internal planner invoked by `z.usp_RestoreDatabase` to select log-first chains, validate media, map file paths, and generate restore SQL |
+| [z.usp_CreateS3BackupCredential](z.usp_CreateS3BackupCredential.md) | Creates or rotates a URL-named SQL Server credential for S3-compatible backup destinations |
+| [z.usp_ReadBackupHeader](z.usp_ReadBackupHeader.md) | Executes `RESTORE HEADERONLY` for a disk file or URL and returns the metadata as JSON |
+| [z.usp_ReadBackupFileList](z.usp_ReadBackupFileList.md) | Executes `RESTORE FILELISTONLY` for a disk file or URL (and optional file position) and returns the file list as JSON |

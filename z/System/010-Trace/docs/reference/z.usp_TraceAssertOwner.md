@@ -11,4 +11,4 @@ Select by `@TraceName` or `@TraceID`; when both are supplied they must identify 
 @TraceID int = null
 ```
 
-TraceID is the native SQL Server trace ID. Configuration and Start require the creator session/login; explicit Stop/Close selectors can target another creator when permissions allow. Native SQL Trace permissions are not granted by these procedures. See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md).
+TraceID is the native SQL Server trace ID. Configuration and Start require the creator session/login; explicit Stop/Close selectors can target another creator when permissions allow. Native SQL Trace permissions are not granted by these procedures. See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting).

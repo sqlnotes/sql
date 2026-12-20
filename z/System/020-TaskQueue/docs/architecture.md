@@ -67,7 +67,7 @@ erDiagram
 ```
 
 - **`z.TaskQueueBatch`** and **`z.TaskQueueTasks`** reside on `[Default]` with `ROW` compression.
-- **`z.TaskQueueLog`** is partitioned on `PS_SchemaZPartitionGeneric(LogID)` with `PAGE` compression, using the time-prefixed `z.SeqGeneralID` key formula (`z.fn_ZSequenceIDToDatetime(LogID)` decodes UTC time to the second) and managed by the [Partition retention policy](../../010-Partition/docs/reference/retention.md).
+- **`z.TaskQueueLog`** is partitioned on `PS_SchemaZPartitionGeneric(LogID)` with `PAGE` compression, using the time-prefixed `z.SeqGeneralID` key formula (`z.fn_ZSequenceIDToDatetime(LogID)` decodes UTC time to the second) and managed by the [Partition retention policy](../../010-Partition/docs/reference/z.usp_ForcePartitionRetentionPolicy.md).
 
 ## Batch and task state lifecycles
 

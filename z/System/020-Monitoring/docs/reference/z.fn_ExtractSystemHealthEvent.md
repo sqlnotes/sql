@@ -1,6 +1,6 @@
 # z.fn_ExtractSystemHealthEvent
 
-[Monitoring](../readme.md) | [Source](../../modules/1010%20Functions/z.fn_ExtractSystemHealthEvent.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1010%20Functions/z.fn_ExtractSystemHealthEvent.sql)
 
 ## Purpose and behavior
 
@@ -32,5 +32,5 @@ XML-input interface. Update external callers together with the collector.
 
 No native DMV dependencies. XML methods and built-in time/hash functions are used.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md)
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting)
 for subsystem-wide constraints.

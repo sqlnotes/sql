@@ -20,6 +20,6 @@ No parameters or defined result set. Requires view DDL, trace/catalog visibility
 
 Native dependencies: `sys.fn_listextendedproperty`, `sys.fn_trace_geteventinfo`, `sys.fn_trace_getfilterinfo`, `sys.sp_addextendedproperty`, `sys.sp_dropextendedproperty`, `sys.trace_categories`, `sys.trace_columns`, `sys.trace_event_bindings`, `sys.trace_events`, `sys.traces`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.
 
 These generated views retain their existing native/catalog layouts. TraceID in z.v_TraceDefinition is sys.traces.id; inspect registered destinations and configured filters through z.v_TraceOwned, z.Trace and z.TraceFilter.

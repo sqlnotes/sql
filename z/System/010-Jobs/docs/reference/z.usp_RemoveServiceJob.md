@@ -24,4 +24,4 @@ No defined result set. Requires applicable msdb Agent permissions. Schedule rows
 
 Direct SQL object dependencies: `z.fn_GetServiceJobID`, `z.fn_ResourceSQLScheduleOperation`. Shared dependency: `z.usp_AcquireSemaphore`. Native dependencies: `msdb.dbo.sp_delete_job`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

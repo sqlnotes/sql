@@ -23,4 +23,4 @@ Creates the named snapshot without returning rows. Requires native snapshot crea
 
 Native dependencies: `sys.database_files`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md) for subsystem-wide constraints.

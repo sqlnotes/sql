@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/modules/1070%20Procedures/z.usp_RenamePartition.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/docs/reference/rename.md#zusp_renamepartition
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/docs/reference/z.usp_RenamePartition.md
 
 Atomically renames a partition function and/or its single partition scheme in a
 caller-initiated transaction using metadata-only partition switching (1-hop when target

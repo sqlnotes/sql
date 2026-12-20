@@ -33,4 +33,4 @@ Frequency, intraday and weekday/monthly vocabulary is interpreted using explicit
 
 ## Dependencies
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

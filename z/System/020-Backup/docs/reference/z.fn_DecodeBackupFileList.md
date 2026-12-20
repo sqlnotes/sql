@@ -1,6 +1,6 @@
 # z.fn_DecodeBackupFileList
 
-[Backup objects](readme.md) | [File-list reader](z.usp_ReadBackupFileList.md)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1010%20Functions/z.fn_DecodeBackupFileList.sql) | [File-list reader](z.usp_ReadBackupFileList.md)
 
 Turns the JSON output of `z.usp_ReadBackupFileList` into typed rows that you can query, join or insert into a table. Use it to inspect the logical and physical files in a backup without writing your own JSON mappings. It returns the reader's 22 file-list columns in the same order and SQL types, including exact sizes/LSNs, GUIDs, flags and a `varbinary(32)` TDEThumbprint.
 

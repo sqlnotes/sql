@@ -1,31 +1,41 @@
-# Partition object reference
+# Partition reference
 
-[Guide](../readme.md)
+[Partition](../readme.md)
 
-Use the boundary helpers to add partitions for a date range, or the retention helpers to apply a saved policy that both prepares future partitions and handles expired data. The storage reference explains how to configure that policy.
+Choose an object below to configure retention policies, build or apply date-range boundary plans, run automatic retention maintenance, copy partition objects across databases, or atomically rename partition functions and schemes. Start with [usage and previews](../usage.md) for end-to-end workflows, and see [architecture and troubleshooting](../architecture.md) for diagrams, locking/transaction rules, and operational limits.
 
-| Object | Reference |
+## Tables
+
+| Object | Responsibility |
 | --- | --- |
-| PF_SchemaZPartitionGeneric, PS_SchemaZPartitionGeneric, PF_SchemaZPartitionGenericDateTime, PS_SchemaZPartitionGenericDateTime | [Storage and policy](storage.md) |
-| z.PartitionedTableDataRetention | [Storage and policy](storage.md) |
-| z.fn_BuildQueryCreatePartitionForDateRange | [Boundary creation](boundaries.md) |
-| z.usp_CreatePartitionForDateRange | [Boundary creation](boundaries.md) |
-| z.fn_BuildQueryForcePartitionRetentionPolicy | [Retention](retention.md) |
-| z.usp_ForcePartitionRetentionPolicy | [Retention](retention.md) |
-| z.usp_RenamePartition | [Partition rename](rename.md) |
-| z.usp_CopyPartitionFunction | [Partition copy](copy.md#zusp_copypartitionfunction) |
-| z.usp_CopyPartitionScheme | [Partition copy](copy.md#zusp_copypartitionscheme) |
+| [z.PartitionedTableDataRetention](z.PartitionedTableDataRetention.md) | Stores per-partition-function boundary creation, retention, and archive policies (also documents the shared System generic partition functions and schemes `PF_SchemaZPartitionGeneric`, `PS_SchemaZPartitionGeneric`, `PF_SchemaZPartitionGenericDateTime`, and `PS_SchemaZPartitionGenericDateTime`) |
 
-The retention function's source filename omits Partition (`z.fn_BuildQueryForceRetentionPolicy.sql`); the callable SQL name includes it as shown above.
+> Note: `PF_SchemaZPartitionGeneric`, `PS_SchemaZPartitionGeneric`, `PF_SchemaZPartitionGenericDateTime`, and `PS_SchemaZPartitionGenericDateTime` are installed by System baseline ([SchemaZPartitionGeneric.sql](../../../baseline/2010%20Partitions/SchemaZPartitionGeneric.sql)) and documented alongside policy configuration in [z.PartitionedTableDataRetention](z.PartitionedTableDataRetention.md#shared-generic-partition-functions-and-schemes).
 
-## Permissions and transactions
+## Functions
 
-Builders return SQL and require catalog visibility; they do not execute generated statements. Grant function access appropriate to a TVF and visibility of the source/storage objects. Execution needs partition-function/scheme DDL permissions, source/target table permissions and schema-copy permissions.
+| Object | Responsibility |
+| --- | --- |
+| [z.fn_BuildQueryCreatePartitionForDateRange](z.fn_BuildQueryCreatePartitionForDateRange.md) | Generates ordered `NEXT USED` and `SPLIT RANGE` SQL to add missing date-range boundaries without executing DDL |
+| [z.fn_BuildQueryForcePartitionRetentionPolicy](z.fn_BuildQueryForcePartitionRetentionPolicy.md) | Generates ordered atomic recovery, future-boundary, and expiration/merge SQL for a partition function and explicit UTC date (source filename omits `Partition`: `z.fn_BuildQueryForceRetentionPolicy.sql`) |
 
-With `@ShowPlan = 0`, the boundary and retention procedures reject caller transactions and implicit_transactions on, and acquire a per-function session application lock. With `@ShowPlan = 1`, they allow caller transaction modes and acquire no maintenance application lock. Automatic maintenance uses one transaction per recovery or expired boundary; independent functions continue after a failure. Preview executes no generated SQL. Manual DDL can still invalidate a plan. Review all generated statements before applying maintenance to a shared function.
+## Boundary and retention procedures
 
-`z.usp_RenamePartition` follows a separate standalone transaction contract: with `@ShowPlan = 0`, it requires an active caller-initiated transaction (`@@trancount > 0`), uses an internal savepoint, and acquires an exclusive transaction-scoped application lock (`z.usp_RenamePartition`) in `@DatabaseName`. See [Partition rename](rename.md).
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_CreatePartitionForDateRange](z.usp_CreatePartitionForDateRange.md) | Previews or executes standalone date-range boundary additions under the per-function maintenance lock |
+| [z.usp_ForcePartitionRetentionPolicy](z.usp_ForcePartitionRetentionPolicy.md) | Previews or executes configured policies from `z.PartitionedTableDataRetention` across one or all partition functions |
 
-## Generated objects
+## Partition copy and rename procedures
 
-Retention targets are same-schema tables named `<SourceTable>_Partition_YYYYMMDD`, adding `_HHMM` for Minute/Hourly. Names are based on decoded boundary time. Any existing target causes an error, even if empty. Targets are kept only with archive enabled; otherwise switched rows are removed by dropping them. System's copy helper creates table/index/default definitions, with its documented omissions.
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_CopyPartitionFunction](z.usp_CopyPartitionFunction.md) | Scripts or copies partition functions (preserving range side, key type, and typed boundaries) across databases on the same instance |
+| [z.usp_CopyPartitionScheme](z.usp_CopyPartitionScheme.md) | Scripts or copies single- and multi-filegroup `ROWS` partition schemes (preserving active destinations and `NEXT USED` slots) across databases on the same instance |
+| [z.usp_RenamePartition](z.usp_RenamePartition.md) | Atomically renames a partition function and/or its single partition scheme inside a caller transaction via metadata-only partition switching |
+
+## Data initialization procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_DataInitialization_PartitionedTableDataRetention](z.usp_DataInitialization_PartitionedTableDataRetention.md) | Seeds missing monthly retention policies for `PF_SchemaZPartitionGeneric` and `PF_SchemaZPartitionGenericDateTime` during System post without overwriting existing rows |

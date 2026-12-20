@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/modules/1020%20Views/z.v_RestoreHistory.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/docs/reference/backup-restore-history.md#zv_restorehistory
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/docs/reference/z.v_RestoreHistory.md
 
 Reports one row per recorded restore operation, retaining rows without backup metadata.
 */

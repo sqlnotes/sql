@@ -1,39 +1,136 @@
-# Trace architecture
+# Architecture and limitations
 
-[Subsystem](readme.md) | [Object index](reference/readme.md)
+[Trace](readme.md) · [Usage and workflows](usage.md) · [Framework reference](reference/readme.md)
 
-Trace connects SQL Server's event capture to database tables and optional stored-procedure callbacks. The creating connection owns the trace configuration and collection workflow. Each definition is independent, so choose its events and destination before starting capture.
+Trace connects native SQL Server rowset trace capture (`sp_trace_create`, `sp_trace_setevent`, `sp_trace_setfilter`, `sp_trace_setstatus`, `sp_trace_getdata`) to database receiving tables and optional post-insert stored-procedure callbacks. Each trace registration is independent and owned by the connection that created it.
 
-## Native traces
+## Metadata data model
 
-Each `z.Trace` registration describes one SQL Server trace; `TraceID` is its server-assigned ID. Create prepares it stopped. Configure events, output columns and filters before the first Start attempt. Once applying those selections begins, changing them requires Close/Create. Stop pauses capture and Start resumes the same configuration. Callbacks and destination metadata can be changed while stopped. Traces have no scheduled stop time and are not automatically replaced on restart.
+```mermaid
+erDiagram
+    z_Trace ||--o{ z_TraceEvent : "TraceID (logical)"
+    z_Trace ||--o{ z_TraceEventColumn : "TraceID (logical)"
+    z_TraceEvent ||--o{ z_TraceEventColumn : "TraceID, EventID (logical)"
+    z_Trace ||--o{ z_TraceFilter : "TraceID (logical)"
+    z_Trace ||--o{ z_TraceTrigger : "TraceID (logical)"
 
-Run configuration, create, start, stop, close, collection and abandoned cleanup outside a transaction. These procedures reject an active caller transaction with `XACT_ABORT ON`, making it uncommittable. Native SQL Trace actions cannot be rolled back with metadata.
+    z_Trace {
+        int TraceID PK
+        nvarchar Name UK
+        nvarchar Description
+        datetime CreationDate
+        datetime ModificationDate
+        nvarchar ReceivingTable
+        int CreatorSessionID UK
+        datetime CreatorLoginTime UK
+    }
+    z_TraceEvent {
+        int TraceID PK
+        int EventID PK
+    }
+    z_TraceEventColumn {
+        int TraceID PK
+        int EventID PK
+        int ColumnID PK
+    }
+    z_TraceFilter {
+        int TraceID PK
+        int FilterOrdinal PK
+        int ColumnID
+        varchar LogicOperator
+        varchar ComparisonOperator
+        sql_variant Value
+    }
+    z_TraceTrigger {
+        int TraceID PK
+        nvarchar EventName PK
+        nvarchar ProcedureName
+    }
+```
 
-Each trace has its own receiving table and callbacks. SQL Server evaluates its filters: predicates on one column follow their configured `and`/`or` operators, while different columns combine with `AND`. Filters are not one global boolean expression ordered across all columns. Native SQL Trace comparison and collation rules apply.
+- **No physical foreign keys**: The five configuration tables have guarded baselines and no enforced foreign keys; relationships are maintained by the Trace procedures. Modify configuration exclusively through the Trace APIs rather than direct DML so metadata stays aligned with SQL Server's native trace state.
+- **Session-bound uniqueness**: `z.Trace` uses the native server-assigned `TraceID` as its primary key and enforces uniqueness on `(CreatorSessionID, CreatorLoginTime, Name)`.
+- **Generated receiving tables**: When a configured `ReceivingTable` does not yet exist, [z.usp_TraceCollectAndClose](reference/z.usp_TraceCollectAndClose.md) creates it with required base columns `TraceSequence bigint`, `EventID int`, and `EventName nvarchar(128)`, then adds only the configured output columns (mapping legacy `image`/`text` trace types to `varbinary(max)`/`nvarchar(max)`). Existing receiving tables must keep those three base columns non-nullable, non-identity, and non-computed; existing event columns are not retyped. Receiving tables and captured data survive trace closure.
 
-## Collection and transactions
+## Trace lifecycle and collection flow
 
-`z.usp_TraceCollectAndClose` reads this connection's running traces in turn and stores received events in their destination tables. Capture continues while collection reads events. Each insert and its callback share a transaction, so their database changes succeed or fail together. Use one dedicated connection without MARS.
+```mermaid
+sequenceDiagram
+    participant C as Creator Connection
+    participant L as Trace Lifecycle Procs
+    participant M as Metadata Tables (z.Trace*)
+    participant S as SQL Server Trace Engine
+    participant R as Receiving Table and Callbacks
 
-Received work commits in batches, approximately every five seconds by default, or sooner when an optional event limit is reached. Reads, callbacks and scheduling can extend both a commit window and the requested total duration; locks remain held until commit. Normal completion commits pending work. A failed batch rolls back, but earlier commits remain and consumed native events cannot be recovered through rollback.
+    C->>L: Exec z.usp_TraceCreate
+    L->>L: Run z.usp_TraceCleanup for disconnected owners
+    L->>S: sp_trace_create (rowset trace, stopped)
+    S-->>L: Native TraceID
+    L->>M: Register z.Trace with CreatorSessionID and CreatorLoginTime
+    L-->>C: Return @TraceID
 
-Callbacks receive named `@TraceSequence`, `@TraceID` and `@EventName` arguments and must not change transaction ownership. A callback registered for `all` takes precedence over event-specific registrations.
+    C->>L: Configure events, columns, filters, and callbacks (while stopped)
+    L->>M: Update z.TraceEvent, z.TraceEventColumn, z.TraceFilter, z.TraceTrigger
 
-An externally stopped or closed trace normally leaves polling; other selected traces continue. If a concurrent native read error leaves the pending transaction uncommittable, collection rolls it back and preserves the original error. Normal completion closes the originally selected native traces and removes their configuration, retaining destination data. Error cleanup attempts the same and rethrows the original error. Cancellation may require cleanup after disconnect.
+    C->>L: Exec z.usp_TraceStart
+    L->>S: Apply sp_trace_setevent and sp_trace_setfilter on first start
+    L->>S: sp_trace_setstatus (Start)
 
-## Abandoned traces
+    C->>L: Exec z.usp_TraceCollectAndClose
+    loop Poll running owned traces until MaxDurationInSec or all traces end
+        L->>S: Read bounded batch via sp_trace_getdata
+        S-->>L: Event payload rows
+        L->>R: Insert event rows into ReceivingTable
+        opt Callback registered in z.TraceTrigger (all overrides event-specific)
+            L->>R: Invoke callback with @TraceSequence, @TraceID, @EventName
+        end
+        L->>R: Commit batch every TransactionDurationInSec or MaxEventsPerTransaction
+    end
 
-`z.usp_TraceCleanup` removes framework traces whose creating connection has ended. An idle connection keeps its traces, while a new connection reusing an old session ID does not inherit them. Cleanup uses both the recorded session ID and login time and never targets arbitrary unregistered server traces. Use the framework lifecycle APIs to keep registrations synchronized.
+    L->>S: sp_trace_setstatus (Stop and Close)
+    L->>M: Delete z.Trace and child configuration rows (retain ReceivingTable data)
+    L-->>C: Return
+```
 
-z.usp_TraceCreate calls cleanup automatically before allocating a trace; operators can also invoke it explicitly. Cleanup requires full server session visibility. It never infers abandonment from the absence of an active request.
+## Native traces and filter semantics
 
-## Installation and transition
+- **Stopped-before-start configuration**: `z.usp_TraceCreate` allocates a stopped rowset trace. Events, output columns, and filters must be configured before the first `z.usp_TraceStart` attempt. Once applying those selections to SQL Server begins, changing them requires `z.usp_TraceClose` followed by `z.usp_TraceCreate`.
+- **Pause and resume**: `z.usp_TraceStop` pauses capture and `z.usp_TraceStart` resumes the same trace configuration. Callbacks (`z.usp_TraceSetTrigger` / `z.usp_TraceRemoveTrigger`) and destination metadata can be updated while stopped. Traces have no scheduled stop time and are not automatically recreated after a server restart.
+- **No ambient transactions**: Configuration, create, start, stop, close, collection, and cleanup procedures must run outside an active transaction. They run with `XACT_ABORT ON` and reject an ambient caller transaction, making it uncommittable, because native SQL Trace state changes cannot roll back with database metadata.
+- **Filter evaluation**: SQL Server evaluates trace filters per column. Predicates on the same column follow their configured `FilterOrdinal` order and `AND`/`OR` `LogicOperator`, while predicates on different columns always combine with `AND`. Filters do not form a single global boolean expression across columns, and native SQL Trace comparison and collation rules apply.
 
-System supplies sequence, partition and semaphore foundations. Trace installs before Monitoring, which owns diagnostic presets, tables and snapshot callbacks. Installation does not start capture. Internal configuration tables have guarded baselines and no foreign keys.
+## Collection, batching, and transactions
 
-When upgrading the former shared-collector design, stop collector calls for the maintenance window. The installer closes registered legacy traces and clears their old configuration, while retaining diagnostic receiving tables and data. Directly running modules without the installer does not perform that transition; the baseline rejects populated legacy state instead of guessing which traces to close. Native cleanup failures stop installation for a safe retry.
+- **Dedicated non-MARS connection**: `z.usp_TraceCollectAndClose` polls the current connection's selected running traces in turn while native capture continues. Use one dedicated connection without Multiple Active Result Sets (MARS).
+- **Atomic event insert and callback**: Each recorded event receives a `TraceSequence` value. Its receiving-table insert and optional callback run in the same collector transaction so database changes succeed or fail together. Callbacks receive named `@TraceSequence`, `@TraceID`, and `@EventName` arguments and must not commit or roll back the collector's transaction. An `all` callback takes precedence over event-specific registrations.
+- **Batch commits**: Received events commit approximately every 5 seconds by default (`@TransactionDurationInSec`), or sooner when `@MaxEventsPerTransaction` is reached. Native reads, callbacks, waiting, and scheduling can extend both a commit window and `@MaxDurationInSec`; locks remain held until commit.
+- **Failure and external-stop handling**:
+  - An externally stopped or closed trace normally ends polling for that trace while other selected traces continue.
+  - A read, decode, insert, or callback failure prints trace and operation context, rolls back the current batch (including when a concurrent native read error leaves the transaction uncommittable), attempts cleanup, and rethrows the original SQL error. Earlier committed batches remain, and native events already consumed from `sp_trace_getdata` cannot be re-read through rollback.
+  - Normal completion commits pending work, closes the originally selected native traces, and deletes their framework configuration while retaining destination tables and data. Client cancellation may require running `z.usp_TraceCleanup` after disconnect.
 
-## Transport limits
+## Abandoned traces and session ownership
 
-Bounded rowset reads previously lost selected events on the tested engine even with zero reported drops. This receiver remains best effort; normal completion does not certify completeness. Polling several traces, native waits and callbacks can extend processing and the optional total duration. Snapshot callbacks inspect state when processed, not at the original event time. No strict latency guarantee is made. The backend remains T-SQL SQL Trace without files, linked servers, SQLCLR or helper receivers.
+- **Session identity**: `z.usp_TraceCleanup` closes and unregisters framework traces whose original creator connection has disconnected, matching both `CreatorSessionID` and `CreatorLoginTime`. An idle connected session keeps its traces, and a new connection that reuses a prior `@@spid` does not inherit abandoned traces.
+- **Scope and invocation**: `z.usp_TraceCleanup` never targets unregistered SQL Server traces and never infers abandonment from the absence of an active request. `z.usp_TraceCreate` and Monitoring startup invoke cleanup automatically; operators can also run `z.usp_TraceCleanup` explicitly.
+- **Visibility requirements**: Cleanup requires full server session visibility (`VIEW SERVER STATE` on SQL Server 2019; `VIEW SERVER PERFORMANCE STATE` on SQL Server 2022+) plus native trace and metadata permissions.
+
+## Installation and legacy transition
+
+System installs sequence, partition, and semaphore foundations before Trace, and Trace installs before [Monitoring](../../020-Monitoring/docs/readme.md), which owns diagnostic presets, tables, and snapshot callbacks. Installation does not start any trace capture.
+
+When upgrading from the former shared-collector design:
+
+- Quiesce collector calls for the maintenance window; this transition is not a concurrent online upgrade.
+- The installer pre-script automatically closes registered legacy native generations and clears old trace configuration before baseline replay while retaining diagnostic receiving tables and captured data.
+- Direct module execution without the installer pre-script and baseline does not reconcile legacy tables; `z.Trace.sql` rejects populated legacy state rather than guessing which traces to close.
+- Any native cleanup failure stops installation and preserves registrations for a safe retry.
+
+## Operational limits and troubleshooting
+
+- **Check trace status and ownership first**: Inspect [z.v_Trace](reference/z.v_Trace.md) and [z.v_TraceOwned](reference/z.v_TraceOwned.md) for registered native `TraceID` values, owner `(CreatorSessionID, CreatorLoginTime)`, receiving table, and `Running`/`Stopped`/`Not Available` status. Configuration, start, and collection must run on the connection that created the trace.
+- **Cannot modify events, columns, or filters after start**: Configure events, columns, and filters before the first `z.usp_TraceStart` attempt. Once native event bindings exist, close and recreate the trace to change them. `z.usp_TraceStop` followed by `z.usp_TraceStart` resumes the existing configuration; callbacks and destination metadata can still be changed while stopped.
+- **External stop vs. collection errors**: Stopping or closing a trace from another session is normal termination for that trace and does not fail other traces in the same `z.usp_TraceCollectAndClose` call. Actual read, decode, insert, or callback failures print trace and operation context, roll back only the current batch, and rethrow the original SQL error; cleanup failures are reported separately without replacing the original error.
+- **Abandoned traces and direct native closure**: Run [z.usp_TraceCleanup](reference/z.usp_TraceCleanup.md) after a creator connection disconnects (idle connected sessions retain ownership). Always use the framework `Stop`/`Close` procedures rather than calling `sp_trace_setstatus` directly, because direct external closure followed by SQL Server reusing the same native trace ID cannot be distinguished from the stored `TraceID` alone.
+- **Best-effort transport and missing events**: Bounded `sp_trace_getdata` rowset reads can lose selected events even when native dropped-event counters report zero. Normal completion and frequent polling do not prove complete delivery, and a missing row does not prove a query never executed.
+- **Latency and snapshot timing**: Polling multiple traces, native waits, and callbacks can extend commit windows and exceed `@MaxDurationInSec`. Snapshot callbacks observe server state when the event is processed, not at the original event timestamp. No strict callback-latency guarantee is made. The backend remains pure T-SQL SQL Trace without trace files, linked servers, SQLCLR, or external helper receivers.

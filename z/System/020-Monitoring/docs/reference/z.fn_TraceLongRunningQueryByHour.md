@@ -1,6 +1,6 @@
 # z.fn_TraceLongRunningQueryByHour
 
-[Monitoring](../readme.md) | [Source](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByHour.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1030%20Functions/z.fn_TraceLongRunningQueryByHour.sql)
 
 ## Purpose and behavior
 
@@ -22,4 +22,4 @@ Returns Date (datetime at the start of each hour, retaining the full calendar da
 
 Direct SQL object dependencies: `z.TraceLongRunningQuery`, `z.fn_GenerateZSequenceID`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/modules/1070%20Procedures/z.usp_CopyPartitionFunction.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/docs/reference/copy.md#zusp_copypartitionfunction
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Partition/docs/reference/z.usp_CopyPartitionFunction.md
 
 Scripts or copies partition functions (preserving RANGE LEFT/RIGHT, parameter data type,
 and typed boundary values via z.fn_FormatSqlVariantLiteral) from a source database to a

@@ -1,6 +1,6 @@
 # z.usp_TakeSnapshotActiveSessionsForFileAutoGrow
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForFileAutoGrow.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessionsForFileAutoGrow.sql)
 
 ## Purpose and behavior
 
@@ -24,4 +24,4 @@ Returns no rows; query the saved snapshot table. Requires snapshot insert access
 
 Direct SQL object dependencies: `z.TraceFileAutoGrowActiveSessions`, `z.v_ActiveSessionsNoPlan`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

@@ -1,6 +1,6 @@
 # z.usp_CollectSystemHealthEvents
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectSystemHealthEvents.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectSystemHealthEvents.sql)
 
 ## Purpose and behavior
 
@@ -34,4 +34,4 @@ Returns no rows; query `z.SystemHealthEvent` for collected events. Only events s
 
 Direct SQL object dependencies: `z.SystemHealthEvent`, `z.fn_ExtractSystemHealthEvent`, `sys.dm_xe_sessions`, `sys.dm_xe_session_targets`. Requires destination access and server DMV visibility.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

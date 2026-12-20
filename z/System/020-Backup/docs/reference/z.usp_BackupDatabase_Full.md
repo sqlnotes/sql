@@ -18,4 +18,4 @@ No parameters or defined result set. Inherits backup permissions, file creation,
 
 Direct SQL object dependencies: `z.usp_BackupDatabase`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md) for subsystem-wide constraints.

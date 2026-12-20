@@ -1,6 +1,6 @@
 # z.usp_CollectCPUMemoryStats
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectCPUMemoryStats.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectCPUMemoryStats.sql)
 
 ## Purpose and behavior
 

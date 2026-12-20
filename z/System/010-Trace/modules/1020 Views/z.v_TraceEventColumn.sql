@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/010-Trace/modules/1020%20Views/z.v_TraceEventColumn.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Trace/docs/reference/supporting-objects.md#zv_traceeventcolumn
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Trace/docs/reference/z.v_TraceEventColumn.md
 
 Lists supported SQL Trace event and column combinations.
 */

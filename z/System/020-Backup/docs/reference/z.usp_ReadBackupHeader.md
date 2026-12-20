@@ -1,6 +1,6 @@
 # z.usp_ReadBackupHeader
 
-[Backup objects](readme.md) | [Usage](../usage.md)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_ReadBackupHeader.sql) | [Usage](../usage.md)
 
 Reads backup headers and returns the same 59 documented columns on SQL Server 2019, 2022 and 2025. It reads backup media directly, without depending on `msdb` backup history or restoring a database. The version of the SQL Server executing the command determines the input layout.
 

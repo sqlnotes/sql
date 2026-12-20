@@ -49,7 +49,7 @@ No result set.
 
 - **No caller transaction**: Sets `nocount, xact_abort on`; requires `@@trancount = 0` and `IMPLICIT_TRANSACTIONS OFF`.
 - **Concurrent launches**: A second launcher cannot admit the same `Running` batch. If `StopBatch`, `ResumeBatch`, or a newer launch changes the batch while this launcher is polling, its guarded finalization update becomes a successful no-op.
-- **Permissions**: Callers need Agent job-management permissions (`SQLAgentUserRole` or equivalent in `msdb`), visibility into Agent jobs and T-SQL sessions (see [Jobs permissions and visibility](../../../010-Jobs/docs/reference/supporting-objects.md#zfn_issqljobrunning)), `EXECUTE` on TaskQueue/Jobs procedures, `SELECT`/`UPDATE` on `z.TaskQueueBatch`, and `INSERT` on `z.TaskQueueLog`. Each worker job runs as its owner (`@SetJobOwnerToSA = 0`).
+- **Permissions**: Callers need Agent job-management permissions (`SQLAgentUserRole` or equivalent in `msdb`), visibility into Agent jobs and T-SQL sessions (see [Jobs permissions and visibility](../../../010-Jobs/docs/reference/z.fn_IsSQLJobRunning.md)), `EXECUTE` on TaskQueue/Jobs procedures, `SELECT`/`UPDATE` on `z.TaskQueueBatch`, and `INSERT` on `z.TaskQueueLog`. Each worker job runs as its owner (`@SetJobOwnerToSA = 0`).
 
 ## Example
 

@@ -1,10 +1,10 @@
 # z.usp_RestoreDatabase
 
-[Object index](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_RestoreDatabase.sql)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_RestoreDatabase.sql)
 
 Restores one or more user databases from native SQL Server full, differential, and transaction-log backups, or applies newer backups to compatible databases already in `RESTORING` or `STANDBY`. It accepts a single backup file, a recursively searched filesystem folder, or one HTTP(S)/S3 backup-object URL. All paths are interpreted by SQL Server using its service account's access.
 
-During live execution (`@ShowPlan = 0`), `z.usp_RestoreDatabase` returns **no result sets**. Every executed restore step and every failure is logged to [z.BackupRestoreHistory](backup-restore-history.md#zbackuprestorehistory) under one shared `BatchID`, and the procedure raises an error if any `Failed` row is recorded for that run. Start with `@ShowPlan = 1` to preview the planned commands, file mappings, and per-source outcomes without modifying databases or writing history.
+During live execution (`@ShowPlan = 0`), `z.usp_RestoreDatabase` returns **no result sets**. Every executed restore step and every failure is logged to [z.BackupRestoreHistory](z.BackupRestoreHistory.md) under one shared `BatchID`, and the procedure raises an error if any `Failed` row is recorded for that run. Start with `@ShowPlan = 1` to preview the planned commands, file mappings, and per-source outcomes without modifying databases or writing history.
 
 ## Quick start
 
@@ -130,7 +130,7 @@ To keep folder restores fast even across large backup trees:
 
 ## Extra restore options and readable SQL
 
-`@OtherRestoreOptions` appends native `WITH` options to `FULL`, `DIFF`, and `LOG` commands (default `N'stats = 10'`; `null` or whitespace omits extras). [z.fn_FilterRestoreOptions](../../modules/1010%20Functions/z.fn_FilterRestoreOptions.sql) strips procedure-managed top-level clauses (`RECOVERY`, `NORECOVERY`, `STANDBY`, `REPLACE`, `FILE`, and `MOVE`) and preserves all other clauses verbatim:
+`@OtherRestoreOptions` appends native `WITH` options to `FULL`, `DIFF`, and `LOG` commands (default `N'stats = 10'`; `null` or whitespace omits extras). [z.fn_FilterRestoreOptions](z.fn_FilterRestoreOptions.md) strips procedure-managed top-level clauses (`RECOVERY`, `NORECOVERY`, `STANDBY`, `REPLACE`, `FILE`, and `MOVE`) and preserves all other clauses verbatim:
 
 ```sql
 restore database [Sales_Test] from disk = N'D:\Backups\Sales.bak'
@@ -152,7 +152,7 @@ All discovery, file mapping, and cross-target path collision checks complete bef
   - Clears caller `CONTEXT_INFO` to `0x` per the worker-pool contract. If the parent request is cancelled, workers stop claiming new tasks while in-flight restores finish; run `z.usp_WorkerPoolCleanup` if an unexpected termination leaves idle temporary jobs or task procedures behind.
 - **No result sets on execution (`@ShowPlan = 0`)**:
   - Live execution returns **zero** result sets.
-  - Every executed `FULL`, `DIFF`, `LOG`, and `FINALIZE` step logs a `Succeeded` row (with `IsCopyOnly` populated on media steps) to [z.BackupRestoreHistory](backup-restore-history.md#zbackuprestorehistory) under one shared `BatchID`.
+  - Every executed `FULL`, `DIFF`, `LOG`, and `FINALIZE` step logs a `Succeeded` row (with `IsCopyOnly` populated on media steps) to [z.BackupRestoreHistory](z.BackupRestoreHistory.md) under one shared `BatchID`.
   - Every discovery, planning, identity-drift, runtime step, or incomplete-worker failure logs a `Failed` row under the same `BatchID`. Independent sources continue when another source fails.
   - After all targets finish, `z.usp_RestoreDatabase` inspects `z.BackupRestoreHistory` for that `BatchID` and raises error `50000` (including the failure count, first failure summary, and `BatchID`) if any `Failed` row exists. Explicit-target direct errors log to `z.BackupRestoreHistory` and raise their specific error directly.
 - **Preview result sets (`@ShowPlan = 1`)**:

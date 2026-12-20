@@ -1,36 +1,58 @@
-# Trace object index
+# Framework reference
 
-[Subsystem](../readme.md) | [System](../../../docs/readme.md)
+[Trace](../readme.md)
 
-Start with Create, AddEvents, optional AddFilter, Start, and CollectAndClose to capture activity into a table. Stop pauses capture; Close finishes it while retaining the received data. The catalog views help you choose valid events and columns. See [usage](../usage.md) for the complete workflow.
+Choose an object below to inspect trace catalogs and registrations, configure events, columns, filters, and callbacks, or manage trace lifecycle, collection, and abandoned-trace cleanup. Start with [usage and workflows](../usage.md) for end-to-end examples, and see [architecture and limitations](../architecture.md) for metadata diagrams, lifecycle flow, transaction rules, and operational troubleshooting.
 
-| Object | Documentation | Definition |
-| --- | --- | --- |
-| `z.TraceTrigger` | [Reference](supporting-objects.md#ztracetrigger) | [SQL](../../baseline/2020%20Tables/z.TraceTrigger.sql) |
-| `z.Trace` | [Reference](supporting-objects.md#ztrace) | [SQL](../../baseline/2020%20Tables/z.Trace.sql) |
-| `z.fn_BuildQueryCreateTrace` | [Reference](z.fn_BuildQueryCreateTrace.md) | [SQL](../../modules/1010%20Functions/z.fn_BuildQueryCreateTrace.sql) |
-| `z.usp_TraceAddColumns` | [Reference](z.usp_TraceAddColumns.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceAddColumns.sql) |
-| `z.usp_TraceAddEvents` | [Reference](z.usp_TraceAddEvents.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceAddEvents.sql) |
-| `z.usp_TraceAddFilter` | [Reference](z.usp_TraceAddFilter.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceAddFilter.sql) |
-| `z.usp_TraceClose` | [Reference](z.usp_TraceClose.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceClose.sql) |
-| `z.usp_TraceCollectAndClose` | [Reference](z.usp_TraceCollectAndClose.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceCollectAndClose.sql) |
-| `z.usp_TraceCreate` | [Reference](z.usp_TraceCreate.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceCreate.sql) |
-| `z.usp_TraceRefreshMetaData` | [Reference](z.usp_TraceRefreshMetaData.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceRefreshMetaData.sql) |
-| `z.usp_TraceRemoveColumns` | [Reference](z.usp_TraceRemoveColumns.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceRemoveColumns.sql) |
-| `z.usp_TraceRemoveEvents` | [Reference](z.usp_TraceRemoveEvents.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceRemoveEvents.sql) |
-| `z.usp_TraceStart` | [Reference](z.usp_TraceStart.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceStart.sql) |
-| `z.usp_TraceStop` | [Reference](z.usp_TraceStop.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceStop.sql) |
-| `z.v_TraceColumn` | [Reference](supporting-objects.md#zv_tracecolumn) | [SQL](../../modules/1020%20Views/z.v_TraceColumn.sql) |
-| `z.v_TraceDefinition` | [Generated view](supporting-objects.md#zv_tracedefinition) | [Generator](z.usp_TraceRefreshMetaData.md) |
-| `z.v_TraceEventColumn` | [Reference](supporting-objects.md#zv_traceeventcolumn) | [SQL](../../modules/1020%20Views/z.v_TraceEventColumn.sql) |
-| `z.v_TraceEvent` | [Reference](supporting-objects.md#zv_traceevent) | [SQL](../../modules/1020%20Views/z.v_TraceEvent.sql) |
-| `z.v_TraceMetaData` | [Generated view](supporting-objects.md#zv_tracemetadata) | [Generator](z.usp_TraceRefreshMetaData.md) |
-| `z.v_Trace` | [Reference](supporting-objects.md#zv_trace) | [SQL](../../modules/1020%20Views/z.v_Trace.sql) |
-| `z.usp_TraceAssertOwner` | [Reference](z.usp_TraceAssertOwner.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceAssertOwner.sql) |
-| `z.v_TraceOwned` | [Reference](supporting-objects.md#zv_traceowned) | [SQL](../../modules/1020%20Views/z.v_TraceOwned.sql) |
-| `z.TraceEvent` | [Reference](supporting-objects.md#ztraceevent) | [SQL](../../baseline/2020%20Tables/z.TraceEvent.sql) |
-| `z.TraceEventColumn` | [Reference](supporting-objects.md#ztraceeventcolumn) | [SQL](../../baseline/2020%20Tables/z.TraceEventColumn.sql) |
-| `z.TraceFilter` | [Reference](supporting-objects.md#ztracefilter) | [SQL](../../baseline/2020%20Tables/z.TraceFilter.sql) |
-| `z.usp_TraceSetTrigger` | [Reference](z.usp_TraceSetTrigger.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceSetTrigger.sql) |
-| `z.usp_TraceRemoveTrigger` | [Reference](z.usp_TraceRemoveTrigger.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceRemoveTrigger.sql) |
-| `z.usp_TraceCleanup` | [Reference](z.usp_TraceCleanup.md) | [SQL](../../modules/1070%20Procedures/z.usp_TraceCleanup.sql) |
+## Tables
+
+| Object | Responsibility |
+| --- | --- |
+| [z.Trace](z.Trace.md) | Registers native SQL Server rowset traces, receiving tables, timestamps, and owning `(CreatorSessionID, CreatorLoginTime)` connections |
+| [z.TraceEvent](z.TraceEvent.md) | Stores selected SQL Trace event IDs for each registered trace |
+| [z.TraceEventColumn](z.TraceEventColumn.md) | Stores selected output column IDs for each configured trace event |
+| [z.TraceFilter](z.TraceFilter.md) | Stores ordered, typed `sp_trace_setfilter` predicates per trace |
+| [z.TraceTrigger](z.TraceTrigger.md) | Stores stored-procedure callback registrations invoked after event insertion |
+
+## Views
+
+| Object | Responsibility |
+| --- | --- |
+| [z.v_Trace](z.v_Trace.md) | Lists registered framework traces with receiving tables, owner sessions, and live `Running`/`Stopped`/`Not Available` status |
+| [z.v_TraceOwned](z.v_TraceOwned.md) | Lists registered traces created by the current connection (`@@spid` and `login_time`) |
+| [z.v_TraceEvent](z.v_TraceEvent.md) | Lists available SQL Server Trace event classes and categories from `sys.trace_events` |
+| [z.v_TraceColumn](z.v_TraceColumn.md) | Lists SQL Trace columns, normalized receiving-table type definitions, and filterability flags |
+| [z.v_TraceEventColumn](z.v_TraceEventColumn.md) | Lists supported event-to-column bindings from `sys.trace_event_bindings` |
+
+[z.usp_TraceRefreshMetaData](z.usp_TraceRefreshMetaData.md) also generates two dynamic matrix views during deployment: `z.v_TraceMetaData` (event-by-column capability matrix) and `z.v_TraceDefinition` (live SQL Server trace event/column/filter matrix).
+
+## Function
+
+| Object | Responsibility |
+| --- | --- |
+| [z.fn_BuildQueryCreateTrace](z.fn_BuildQueryCreateTrace.md) | Generates ordered T-SQL statements to recreate a registered trace's events, columns, filters, callbacks, and running state |
+
+## Lifecycle and configuration procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_TraceCreate](z.usp_TraceCreate.md) | Reaps abandoned traces, allocates a new native SQL Server rowset trace, and registers it in `z.Trace` |
+| [z.usp_TraceAddEvents](z.usp_TraceAddEvents.md) | Adds SQL Trace event classes and optional output columns to a stopped trace |
+| [z.usp_TraceRemoveEvents](z.usp_TraceRemoveEvents.md) | Removes specific event classes (or `all`) from a stopped trace |
+| [z.usp_TraceAddColumns](z.usp_TraceAddColumns.md) | Adds output columns (or `all`) to configured events on a stopped trace |
+| [z.usp_TraceRemoveColumns](z.usp_TraceRemoveColumns.md) | Removes output columns (or `all`) from configured events on a stopped trace while retaining `SPID` where supported |
+| [z.usp_TraceAddFilter](z.usp_TraceAddFilter.md) | Appends an ordered, typed filter predicate to a stopped trace before first start |
+| [z.usp_TraceSetTrigger](z.usp_TraceSetTrigger.md) | Registers or updates a post-insert stored-procedure callback for an event or `all` on a stopped trace |
+| [z.usp_TraceRemoveTrigger](z.usp_TraceRemoveTrigger.md) | Removes a post-insert callback registration from a stopped trace |
+| [z.usp_TraceStart](z.usp_TraceStart.md) | Applies configured events, columns, and filters on first start and starts native trace capture |
+| [z.usp_TraceStop](z.usp_TraceStop.md) | Pauses capture on one or more running traces without removing configuration |
+| [z.usp_TraceClose](z.usp_TraceClose.md) | Stops and closes native traces and removes their framework metadata while preserving receiving tables and data |
+| [z.usp_TraceAssertOwner](z.usp_TraceAssertOwner.md) | Validates trace registration lookup, creator session ownership, and stopped/running state for Trace procedures |
+
+## Collection and maintenance procedures
+
+| Object | Responsibility |
+| --- | --- |
+| [z.usp_TraceCollectAndClose](z.usp_TraceCollectAndClose.md) | Polls running owned traces in batches, materializes receiving tables, invokes callbacks, and closes the selected traces |
+| [z.usp_TraceCleanup](z.usp_TraceCleanup.md) | Stops, closes, and unregisters abandoned framework traces whose creator connection has ended |
+| [z.usp_TraceRefreshMetaData](z.usp_TraceRefreshMetaData.md) | Regenerates the `z.v_TraceMetaData` and `z.v_TraceDefinition` views from the server's trace catalog |

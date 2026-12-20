@@ -1,6 +1,6 @@
 # z.usp_CreateS3BackupCredential
 
-[Backup objects](readme.md) | [Usage](../usage.md)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CreateS3BackupCredential.sql) | [Usage](../usage.md)
 
 Creates the server-level credential used by SQL Server 2022+ S3 backups and restores. Works on Windows and Linux. The credential name is the S3 URL prefix and its identity is `S3 Access Key`.
 

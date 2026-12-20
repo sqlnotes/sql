@@ -1,6 +1,6 @@
 # z.usp_TakeSnapshotActiveSessions
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessions.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_TakeSnapshotActiveSessions.sql)
 
 ## Purpose and behavior
 
@@ -18,4 +18,4 @@ Returns no rows; query `z.ActiveSessions` for saved snapshots and use `SnapshotD
 
 Direct SQL object dependencies: `z.ActiveSessions`, `z.v_ActiveSessions`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

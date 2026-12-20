@@ -6,7 +6,7 @@
 
 Backs up the selected databases on the current SQL Server instance sequentially (`@Threads = 1`) or concurrently (`@Threads > 1`, via temporary SQL Server Agent workers), in both modes ordered from largest to smallest data-file size. Choose a full, differential or log backup and a local folder, network share or supported storage URL. By default (`@RetentionHours = null`), it does not delete older files; specify `@RetentionHours` to clean up expired filesystem backups of the requested `@BackupType` after each database's backup completes.
 
-Independent calls to this procedure do not share work. Each database attempt is logged in [z.BackupRestoreHistory](backup-restore-history.md#zbackuprestorehistory); if a database fails, the procedure records the failure, cleans up any newly created partial disk backup file best-effort without deleting pre-existing media, continues processing the remaining databases, and raises a summary error at the end of the call.
+Independent calls to this procedure do not share work. Each database attempt is logged in [z.BackupRestoreHistory](z.BackupRestoreHistory.md); if a database fails, the procedure records the failure, cleans up any newly created partial disk backup file best-effort without deleting pre-existing media, continues processing the remaining databases, and raises a summary error at the end of the call.
 
 The main choices are `@Databases` for what to back up, `@BackupType` for the kind of backup, `@BackupFolder` for the destination, and `@Threads` for worker concurrency. Compression is enabled by default. The complete declaration below includes naming, retention, and native-option overrides.
 

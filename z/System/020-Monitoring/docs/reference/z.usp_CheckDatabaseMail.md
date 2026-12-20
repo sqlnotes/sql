@@ -1,6 +1,6 @@
 # z.usp_CheckDatabaseMail
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CheckDatabaseMail.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CheckDatabaseMail.sql)
 
 ## Purpose and behavior
 
@@ -27,4 +27,4 @@ No defined result set. Requires authority to reconfigure the server and administ
 
 Native dependencies: `msdb.dbo.sysmail_account`, `msdb.dbo.sysmail_add_account_sp`, `msdb.dbo.sysmail_add_principalprofile_sp`, `msdb.dbo.sysmail_add_profile_sp`, `msdb.dbo.sysmail_add_profileaccount_sp`, `msdb.dbo.sysmail_delete_principalprofile_sp`, `msdb.dbo.sysmail_principalprofile`, `msdb.dbo.sysmail_profile`, `msdb.dbo.sysmail_profileaccount`, `sys.configurations`.
 
-See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md) for subsystem-wide constraints.
+See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting) for subsystem-wide constraints.

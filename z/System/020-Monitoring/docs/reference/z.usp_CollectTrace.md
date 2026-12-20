@@ -1,6 +1,6 @@
 # z.usp_CollectTrace
 
-[Monitoring](../readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectTrace.sql)
+[Monitoring](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_CollectTrace.sql)
 
 Starts diagnostic collection for blocked-process reports, slow queries, SQL errors and database-file growth. It saves events in `z.TraceBlockedProcessReport`, `z.TraceLongRunningQuery`, `z.TraceError` and `z.TraceFileAutoGrow`, with related active-request snapshots for blocking and growth. Use it on a dedicated connection when you want these four Monitoring presets together.
 

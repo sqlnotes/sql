@@ -1,12 +1,12 @@
 # Using Partition
 
-[Guide](readme.md) · [Reference](reference/readme.md)
+[Partition](readme.md) · [Architecture and troubleshooting](architecture.md) · [Partition reference](reference/readme.md)
 
-Start by inspecting the policy for your partition function. Preview its changes before execution, especially when several tables share the function or retention is allowed to delete expired data.
+Start by inspecting the policy for your partition function and previewing its plan before executing maintenance—especially when multiple tables share the function or `ArchivedSwappedPartitions = 0` allows expired rows to be dropped.
 
-## Inspect policy
+## Inspect and configure a retention policy
 
-This query shows the two policies shipped for Schema Z's shared partition storage. Use your own partition-function name to inspect a custom policy.
+Query [z.PartitionedTableDataRetention](reference/z.PartitionedTableDataRetention.md) to inspect the two policies shipped for Schema Z's shared partition functions, or filter by your own partition function name:
 
 ```sql
 select *
@@ -14,9 +14,11 @@ from z.PartitionedTableDataRetention
 where PartitionFunctionName in (N'PF_SchemaZPartitionGeneric', N'PF_SchemaZPartitionGenericDateTime');
 ```
 
-Missing generic policies are seeded monthly/1, three future boundaries, an expiration cutoff two intervals before the current period, and switched-table retention disabled. Existing policy values are preserved. Table defaults use a cutoff distance of 12 intervals and switched-table retention enabled.
+During installation and updates, [z.usp_DataInitialization_PartitionedTableDataRetention](reference/z.usp_DataInitialization_PartitionedTableDataRetention.md) seeds missing generic policies as `Monthly` / interval `1`, `3` future boundaries, `PartitionsToKeep = 2`, and `ArchivedSwappedPartitions = 0` without overwriting existing rows. Table column defaults use `PartitionsToKeep = 12` and `ArchivedSwappedPartitions = 1`.
 
-## Preview automatic maintenance
+## Preview and execute automatic retention maintenance
+
+Preview first with `@ShowPlan = 1` (no copies, locks, or DDL are executed):
 
 ```sql
 exec z.usp_ForcePartitionRetentionPolicy
@@ -24,52 +26,157 @@ exec z.usp_ForcePartitionRetentionPolicy
 	@ShowPlan = 1;
 ```
 
-The result identifies function, ordinal, action, partition number and SQL. Actions group all consumers of the function, so TableName is NULL; affected tables are listed in the SQL. Preview executes no copies or DDL. For a reproducible policy calculation, select `Ordinal`, `Name`, `SQL` from `z.fn_BuildQueryForcePartitionRetentionPolicy` with an explicit `@Today`.
+The preview returns `PartitionFunctionName`, `Ordinal`, `Action`, `TableName`, `PartitionNumber`, and `SQL`. Because each action covers every table using the partition function, `TableName` is `NULL` and affected tables appear inside `SQL`. For a reproducible calculation against a fixed UTC timestamp, query [z.fn_BuildQueryForcePartitionRetentionPolicy](reference/z.fn_BuildQueryForcePartitionRetentionPolicy.md) directly with an explicit `@Today`.
 
-## Execute a selected policy
+Execute the policy (without a caller transaction and with `IMPLICIT_TRANSACTIONS OFF`):
 
 ```sql
+-- Execute a single policy
 exec z.usp_ForcePartitionRetentionPolicy
 	@PartitionFunctionName = N'PF_SchemaZPartitionGeneric';
+
+-- Or execute all configured policies
+exec z.usp_ForcePartitionRetentionPolicy;
 ```
 
-Omit the function selector to apply all configured policies. Execute without a caller transaction and with implicit_transactions off. Each recovery/expired-boundary operation is atomic across affected tables; later failures do not undo earlier committed operations.
+- Each recovery (`ExtendBoundaries`) or expired-boundary (`ExpireBoundary`) action commits in its own transaction across all affected tables; a later failure does not roll back earlier committed actions.
+- `PartitionsToKeep = -1` disables expiration while continuing future-boundary maintenance.
+- `ArchivedSwappedPartitions = 1` keeps switched-out expired partitions as same-schema tables (`<Table>_Partition_YYYYMMDD`, or `_YYYYMMDD_HHMM` for `Minute`/`Hourly`); `0` drops them inside the transaction. No archive transport to another server occurs.
 
-`PartitionsToKeep = -1` keeps all data while continuing future-boundary maintenance. `ArchivedSwappedPartitions = 1` keeps expired partitions as same-schema tables; value 0 switches out and drops them before the transaction commits. No archive transport occurs.
+### Monthly retention horizon example
 
-## Monthly retention example
+For regular monthly `RANGE RIGHT` boundaries with interval `1`, running in October 2026 with `PartitionsToKeep = 1` sets the cutoff to `2026-09-01`:
 
-For regular monthly RIGHT boundaries with interval 1, October 2026 with `PartitionsToKeep = 1` uses September 1 as its cutoff. Data before September 1 expires; September and the current October remain. The September 1 boundary is also merged, leaving the oldest catch-all partition ending at October 1. Future boundaries are independent of the retention cutoff.
+- Data before `2026-09-01` expires; September and the current October remain.
+- The `2026-09-01` boundary is merged, leaving the oldest catch-all partition ending at `2026-10-01`.
+- The retained table suffix identifies the removed upper boundary rather than a month label: August data switched out at `2026-09-01` uses `<Table>_Partition_20260901`.
+- Because a catch-all partition can span multiple missed months, `PartitionsToKeep` does not guarantee an exact count of physical partitions or months of data, and maintenance does not backfill missing historical boundaries.
 
-The retained table suffix identifies the removed upper boundary, not a month label: August data switched at September 1 uses `<Table>_Partition_20260901`. A catch-all can span several months, so PartitionsToKeep does not guarantee exactly that many physical partitions or months of data. Maintenance does not recreate missing historical boundaries.
+## Add standalone date-range boundaries
 
-## Standalone boundaries
-
-Use the standalone boundary helpers when you only need to add boundaries for a date range. They do not expire old data or recover a populated tail in the same way as automatic retention maintenance.
+Use [z.fn_BuildQueryCreatePartitionForDateRange](reference/z.fn_BuildQueryCreatePartitionForDateRange.md) and [z.usp_CreatePartitionForDateRange](reference/z.usp_CreatePartitionForDateRange.md) when you only need to add boundaries for a date range without expiring data:
 
 ```sql
+-- Preview via table-valued function
 select Ordinal, Date, SQL
-from z.fn_BuildQueryCreatePartitionForDateRange(
-	null, N'PF_SchemaZPartitionGeneric', 'Monthly', 1,
-	'2026-11-01', '2027-01-01', null, N'Default')
+from z.fn_BuildQueryCreatePartitionForDateRange
+(
+	null,
+	N'PF_SchemaZPartitionGeneric',
+	'Monthly',
+	1,
+	'2026-11-01',
+	'2027-01-01',
+	null,
+	N'Default'
+)
 order by Ordinal;
-```
 
-The procedure can also preview the same SQL, resolving the function from a table:
-
-```sql
+-- Preview via procedure, resolving the partition function from a table
 exec z.usp_CreatePartitionForDateRange
 	@ObjectName = N'dbo.YourPartitionedTable',
 	@PartitionRangeType = 'Monthly',
 	@DateFrom = '2026-11-01',
 	@DateTo = '2027-01-01',
 	@ShowPlan = 1;
+
+-- Execute (omit @ShowPlan or pass 0)
+exec z.usp_CreatePartitionForDateRange
+	@ObjectName = N'dbo.YourPartitionedTable',
+	@PartitionRangeType = 'Monthly',
+	@DateFrom = '2026-11-01',
+	@DateTo = '2027-01-01';
 ```
 
-Review the returned Ordinal, Date and SQL rows; ShowPlan executes no generated statements. Omit ShowPlan or pass 0 to execute. Existing positional arguments retain their positions because ShowPlan is appended.
+- Both rounded endpoints are included, and `@NumberOfPartitions` counts interval increments (negative values extend backward).
+- Validation failures return executable error text in a plan row rather than throwing during TVF selection.
+- `z.usp_CreatePartitionForDateRange` shares the per-function maintenance semaphore lock but splits directly without populated-tail switch-aside recovery; use `z.usp_ForcePartitionRetentionPolicy` when a populated tail must be held aside during splits.
 
-The standalone builder includes both endpoints; its count means interval increments, unlike automatic policy forward count. Validation failures return executable error text. `z.usp_CreatePartitionForDateRange` executes these statements under the maintenance lock but does not perform populated-tail recovery; use automatic maintenance for that behavior.
+## Copy partition functions and schemes across databases
+
+Use [z.usp_CopyPartitionFunction](reference/z.usp_CopyPartitionFunction.md) followed by [z.usp_CopyPartitionScheme](reference/z.usp_CopyPartitionScheme.md) to copy partition definitions between databases on the same SQL Server instance using idempotent existence checks:
+
+```sql
+-- 1. Preview generated scripts (optional)
+exec z.usp_CopyPartitionFunction
+	@SourceDatabaseName = N'AppDB',
+	@ShowPlan = 1;
+
+exec z.usp_CopyPartitionScheme
+	@SourceDatabaseName = N'AppDB',
+	@TargetDatabaseName = N'AppDB_Copy',
+	@ShowPlan = 1;
+
+-- 2. Copy functions first, then schemes
+exec z.usp_CopyPartitionFunction
+	@SourceDatabaseName = N'AppDB',
+	@TargetDatabaseName = N'AppDB_Copy';
+
+exec z.usp_CopyPartitionScheme
+	@SourceDatabaseName = N'AppDB',
+	@TargetDatabaseName = N'AppDB_Copy';
+```
+
+Unused `PF_SchemaZ*` and `PS_SchemaZ*` objects are skipped automatically when Schema Z is installed in `@SourceDatabaseName` and no single name filter is supplied. Non-default source `ROWS` filegroups must already exist and be writable in `@TargetDatabaseName`.
+
+## Rename a partition function or scheme atomically
+
+Use [z.usp_RenamePartition](reference/z.usp_RenamePartition.md) inside a caller-managed transaction to rename a partition function and/or its single partition scheme via metadata-only partition switching:
+
+```sql
+-- 1. Preview renaming both function and scheme (1-hop)
+exec z.usp_RenamePartition
+	@PartitionFunctionName = N'PF_Orders',
+	@NewPartitionFunctionName = N'PF_OrdersArchive',
+	@PartitionSchemeName = N'PS_Orders',
+	@NewPartitionSchemeName = N'PS_OrdersArchive',
+	@ShowPlan = 1;
+
+-- 2. Execute inside a caller-managed transaction
+begin try
+	begin tran;
+	exec z.usp_RenamePartition
+		@PartitionFunctionName = N'PF_Orders',
+		@NewPartitionFunctionName = N'PF_OrdersArchive',
+		@PartitionSchemeName = N'PS_Orders',
+		@NewPartitionSchemeName = N'PS_OrdersArchive';
+	commit;
+end try
+begin catch
+	if @@trancount > 0 rollback;
+	throw;
+end catch;
+
+-- 3. Rename only the partition function while keeping the scheme name (2-hop)
+begin try
+	begin tran;
+	exec z.usp_RenamePartition
+		@PartitionFunctionName = N'PF_OrdersArchive',
+		@NewPartitionFunctionName = N'PF_OrdersV2';
+	commit;
+end try
+begin catch
+	if @@trancount > 0 rollback;
+	throw;
+end catch;
+
+-- 4. Rename only the partition scheme in another database (1-hop)
+begin try
+	begin tran;
+	exec z.usp_RenamePartition
+		@PartitionSchemeName = N'PS_OrdersArchive',
+		@NewPartitionSchemeName = N'PS_OrdersV2',
+		@DatabaseName = N'AppDB';
+	commit;
+end try
+begin catch
+	if @@trancount > 0 rollback;
+	throw;
+end catch;
+```
+
+`z.usp_RenamePartition` is standalone and does not update `z.PartitionedTableDataRetention`; update any matching policy row separately.
 
 ## Scheduling
 
-System root post calls `z.usp_CreateAllServiceJobs` during installation and updates. It creates or reconciles the hourly general-maintenance Agent job; new jobs are enabled, while existing enabled state is preserved. Review [transactions and permissions](reference/readme.md) before execution.
+System root post calls `z.usp_CreateAllServiceJobs` during installation and updates to create or reconcile the hourly general-maintenance SQL Agent job, which invokes partition retention maintenance. Newly created jobs are enabled; existing enabled/disabled state is preserved.

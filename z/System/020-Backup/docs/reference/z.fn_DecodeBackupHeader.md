@@ -1,6 +1,6 @@
 # z.fn_DecodeBackupHeader
 
-[Backup objects](readme.md) | [Header reader](z.usp_ReadBackupHeader.md)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1010%20Functions/z.fn_DecodeBackupHeader.sql) | [Header reader](z.usp_ReadBackupHeader.md)
 
 Turns the JSON output of `z.usp_ReadBackupHeader` into typed rows that you can filter, join or insert into a table. Use it to work with backup identity, dates and LSNs without writing JSON mappings. It returns the reader's 59 header columns in the same order and SQL types, including `numeric(25,0)` LSNs, GUIDs, dates, flags and a `varbinary(20)` EncryptorThumbprint.
 

@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/modules/1010%20Functions/z.fn_FilterRestoreOptions.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/docs/reference/z.usp_RestoreDatabase.md#extra-restore-options-and-readable-sql
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Backup/docs/reference/z.fn_FilterRestoreOptions.md
 
 Removes procedure-managed clauses from optional RESTORE WITH options while preserving remaining top-level clauses verbatim.
 */

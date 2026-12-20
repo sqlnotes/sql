@@ -1,6 +1,6 @@
 # z.usp_ReadBackupFileList
 
-[Backup objects](readme.md) | [Header reader](z.usp_ReadBackupHeader.md)
+[Backup](../readme.md) | [Reference](readme.md) | [Source](../../modules/1070%20Procedures/z.usp_ReadBackupFileList.sql) | [Header reader](z.usp_ReadBackupHeader.md)
 
 Reads the database files described by one backup set and returns all 22 documented FILELISTONLY columns. SQL Server 2019, 2022 and 2025 use this layout. The procedure reads the backup directly without depending on msdb history or restoring a database.
 

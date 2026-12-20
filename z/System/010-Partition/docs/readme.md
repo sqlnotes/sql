@@ -1,15 +1,17 @@
 # Partition
 
-[System guide](../../docs/readme.md)
+[System documentation](../../docs/readme.md)
 
-Keeps date-partitioned tables ready for new data, removes or retains expired partitions according to a policy, and provides standalone metadata-only partition renaming (`z.usp_RenamePartition`). Configure a policy for a partition function, preview the work, then run it manually or through the general-maintenance Agent job.
-
-The same partition function can serve several tables and indexes, so a policy applies to all of them together. The shared System schemes support datetime keys and datetime-encoded bigint IDs.
+Partition keeps date-partitioned SQL Server tables ready for new data, switches out and either retains or drops expired partitions according to per-function policies, scripts or copies partition functions and schemes across same-instance databases, and provides standalone metadata-only partition renaming ([z.usp_RenamePartition](reference/z.usp_RenamePartition.md)).
 
 - [Usage and previews](usage.md)
-- [Architecture and dependencies](architecture.md)
-- [Troubleshooting](troubleshooting.md)
-- [Objects and exact interfaces](reference/readme.md)
-- [Partition rename (`z.usp_RenamePartition`)](reference/rename.md)
+- [Architecture and troubleshooting](architecture.md)
+- [Partition reference](reference/readme.md)
 
-Retention permanently removes rows when archive is disabled. A function may be shared across many tables/indexes. Compression is preserved separately for each aligned index and source partition; no compression rebuild policy or archive transport is performed. Review the reference before execution.
+## Execution scope and prerequisites
+
+A partition policy in [z.PartitionedTableDataRetention](reference/z.PartitionedTableDataRetention.md) is keyed by partition function and applies together to every partition scheme, table, and index using that function. The shared System schemes support datetime-encoded `bigint` IDs (`PF_SchemaZPartitionGeneric` / `PS_SchemaZPartitionGeneric`, `RANGE LEFT`) and `datetime` keys (`PF_SchemaZPartitionGenericDateTime` / `PS_SchemaZPartitionGenericDateTime`, `RANGE RIGHT`).
+
+- **Destructive retention**: When `ArchivedSwappedPartitions = 0`, expired partitions are switched out and dropped inside the maintenance transaction, permanently deleting their rows. Preview with `@ShowPlan = 1` before running maintenance on shared or production functions.
+- **Preserved storage, no transport**: `z.usp_CopyTableSchema` preserves each aligned index's selected-partition filegroup and compression independently. Partition does not apply a compression-by-age rebuild policy or transport archived tables to other servers.
+- **Prerequisites**: Requires SQL Server 2019 or later and the shared System foundation. Maintenance execution (`@ShowPlan = 0`) requires no caller transaction and `IMPLICIT_TRANSACTIONS OFF`; [z.usp_RenamePartition](reference/z.usp_RenamePartition.md) requires an active caller-initiated transaction (`@@trancount > 0`).

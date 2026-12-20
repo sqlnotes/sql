@@ -13,4 +13,4 @@ Runs a stored procedure after a received event is recorded, for example to take 
 @ProcedureName nvarchar(517)
 ```
 
-TraceID is the native SQL Server trace ID. Configuration APIs require a stopped trace created by the current session/login; name and ID selectors, when both supplied, must match the same registration. Native SQL Trace permissions are not granted by these procedures. See [architecture](../architecture.md) and [troubleshooting](../troubleshooting.md).
+TraceID is the native SQL Server trace ID. Configuration APIs require a stopped trace created by the current session/login; name and ID selectors, when both supplied, must match the same registration. Native SQL Trace permissions are not granted by these procedures. See [architecture and troubleshooting](../architecture.md#operational-limits-and-troubleshooting).

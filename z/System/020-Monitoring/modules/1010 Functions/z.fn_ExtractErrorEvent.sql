@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/020-Monitoring/modules/1010%20Functions/z.fn_ExtractErrorEvent.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Monitoring/docs/reference/extended-events.md#zfn_extracterrorevent
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/020-Monitoring/docs/reference/z.fn_ExtractErrorEvent.md
 
 Decodes error-event ring-buffer XML into typed event rows.
 */

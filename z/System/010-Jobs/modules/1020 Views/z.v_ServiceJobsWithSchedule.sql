@@ -3,7 +3,7 @@ Author: John Huang
 Author blog: https://www.sqlnotes.info/
 Repository: https://github.com/sqlnotes/sql
 Source: https://github.com/sqlnotes/sql/blob/main/z/System/010-Jobs/modules/1020%20Views/z.v_ServiceJobsWithSchedule.sql
-Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Jobs/docs/reference/supporting-objects.md#zv_servicejobswithschedule
+Documentation: https://github.com/sqlnotes/sql/blob/main/z/System/010-Jobs/docs/reference/z.v_ServiceJobsWithSchedule.md
 
 Lists attached SQL Agent schedules and their readable descriptions for this database's service jobs.
 */
