@@ -31,6 +31,7 @@ Choose an object below to configure connections, publications, configs, lifecycl
 | [z.fn_SyncGetChangeDataCaptureInstanceName](z.fn_SyncGetChangeDataCaptureInstanceName.md) | Builds the `SchemaZSync_<Schema>_<Table>` capture instance name |
 | [z.fn_SyncGetConfigName](z.fn_SyncGetConfigName.md) | Builds the standard `Pub<PublicationID>-<Schema>-<Table>` config name |
 | [z.v_SyncProgress](z.v_SyncProgress.md) | Joined progress, config, publication, connection, filter, derived `Status`, effective `IsActive`, and throughput metrics |
+| [z.v_SyncPublication](z.v_SyncPublication.md) | Publication metadata, endpoints, config counts, and real-time lock-based running status |
 | [z.TRI_SyncProgress](z.TRI_SyncProgress.md) | Records successful non-empty runs in `z.SyncHistory` and updates `SyncHistoryID` |
 | [z.TRI_v_SyncProgress](z.TRI_v_SyncProgress.md) | Routes `IsActive` updates to `z.SyncConfig` and deletes to `z.SyncProgress` |
 
@@ -39,6 +40,7 @@ Choose an object below to configure connections, publications, configs, lifecycl
 | Object | Responsibility |
 | --- | --- |
 | [z.usp_CreateSyncPublisher](z.usp_CreateSyncPublisher.md) | Creates or retrieves a `z.SyncPublication` row |
+| [z.usp_SyncRemovePublication](z.usp_SyncRemovePublication.md) | Removes a `z.SyncPublication` row and all of its child metadata (including `z.SyncHistory`) after verifying no sync is running |
 | [z.usp_CreateSyncConfig](z.usp_CreateSyncConfig.md) | Upserts `z.SyncConfig`, reconciles up to 12 `z.SyncConfigEvent` scripts, and optionally clears progress |
 | [z.usp_SyncOne](z.usp_SyncOne.md) | Runs a same-instance Sync config end-to-end with semaphore locking, filter evaluation, target deploy, copy (with optional interleaved deltas during initialization), and progress logging |
 | [z.usp_SyncPublication](z.usp_SyncPublication.md) | Runs `z.usp_SyncOne` across all active configs in a same-instance publication using separate WorkerPool groups for initialization and incremental tasks |

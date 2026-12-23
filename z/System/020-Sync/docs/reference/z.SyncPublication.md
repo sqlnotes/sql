@@ -6,7 +6,7 @@
 
 Groups [z.SyncConfig](z.SyncConfig.md) rows that share a source connection, a target connection, source transaction isolation level, task concurrency limits, and sync interval. A publication defines where data moves from and to; individual configs under that publication define which tables or queries are copied.
 
-Installation creates the table when absent and seeds no rows. Applications typically create or look up publications with [z.usp_CreateSyncPublisher](z.usp_CreateSyncPublisher.md).
+Installation creates the table when absent and seeds no rows. Applications typically create or look up publications with [z.usp_CreateSyncPublisher](z.usp_CreateSyncPublisher.md), inspect publication endpoints and lock-based running status with [z.v_SyncPublication](z.v_SyncPublication.md), and remove publications with [z.usp_SyncRemovePublication](z.usp_SyncRemovePublication.md).
 
 ## Columns and defaults
 
